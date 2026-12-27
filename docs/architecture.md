@@ -2,6 +2,14 @@
 
 CookBot separates high-level orchestration from motion control.
 
+Target: PC or UNO Q Linux -> one UVC reader -> local YOLOX -> table projection
+and PWA. Observations have no path to actuation. Planning stays on Linux.
+The separate control path uses the UNO Q Arduino Router socket and the
+onboard STM32U585. Its timer drives only virtual signals. See
+[vision](vision_ru.md) and [commissioning](unoq_cnc_ru.md).
+
+## Legacy Mega profile
+
 - UNO Q Linux side: FastAPI backend, PWA serving, WebSocket state stream,
   mock/real camera boundary, AI client boundary, recipe engine, safety
   validation, structured logs, and USB Serial or Bluetooth RFCOMM Mega

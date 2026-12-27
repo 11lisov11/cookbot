@@ -2,9 +2,156 @@ import base64
 import itertools
 import subprocess
 import tempfile
+import hashlib
+import json
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .models import CameraSnapshot
+from .config import Settings
+
+
+def cv_modules():
+    try:
+        import cv2
+        import numpy as np
+
+        return cv2, np
+    except ImportError as exc:
+        raise ValueError("install requirements-vision.txt") from exc
+
+
+class SharedCamera:
+    """Single reader drains UVC buffers. Consumers only see the last complete JPEG."""
+
+    def __init__(self, settings: Settings):
+        self.cfg = settings
+        self.lock = threading.Condition()
+        self.stop = threading.Event()
+        self.thread = None
+        self.latest = None
+        self.error = ""
+        self.sequence = 0
+
+    def close(self):
+        self.stop.set()
+        if self.thread:
+            self.thread.join(timeout=3)
+
+    def snapshot(self):
+        with self.lock:
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._read, daemon=True)
+                self.thread.start()
+            self.lock.wait_for(lambda: self.latest or self.error, timeout=4)
+            if self.latest is None:
+                raise ValueError(self.error or "camera_timeout")
+            if time.monotonic() - self.updated > 1.5:
+                raise ValueError("camera_stale")
+            return self.latest
+
+    def _open(self, cv):
+        device = self.cfg.camera_device
+        if sys.platform == "win32" and device.isdecimal():
+            cap = cv.VideoCapture(int(device), cv.CAP_DSHOW)
+        elif sys.platform.startswith("linux") and device.startswith(
+            ("/dev/video", "/dev/v4l/")
+        ):
+            cap = cv.VideoCapture(device, cv.CAP_V4L2)
+        else:
+            raise ValueError("camera_device_required")
+        if not cap.isOpened():
+            cap.release()
+            raise ValueError(
+                "camera_unavailable: check device, permissions or busy camera"
+            )
+        return cap
+
+    def _read(self):
+        cfg = self.cfg
+        while not self.stop.is_set():
+            cap = None
+            try:
+                cv, np = cv_modules()
+                session = uuid.uuid4().hex
+                if cfg.camera == "usb":
+                    cap = self._open(cv)
+                    cap.set(cv.CAP_PROP_FRAME_WIDTH, cfg.camera_width)
+                    cap.set(cv.CAP_PROP_FRAME_HEIGHT, cfg.camera_height)
+                    cap.set(cv.CAP_PROP_BUFFERSIZE, 1)
+                else:
+                    sample = cv.imread("data/coffee.png")
+                    if sample is None:
+                        raise ValueError("sample_missing: install_vision.py --sample")
+                lens = cfg.lens_path.read_bytes() if cfg.lens_path else b""
+                source = f"{cfg.camera}:{cfg.camera_device}:{cfg.orientation}:{hashlib.sha256(lens).hexdigest()[:10]}"
+                previous = None
+                previous_size = None
+                fps = 0.0
+                while not self.stop.is_set():
+                    ok, image = cap.read() if cap is not None else (True, sample)
+                    now = time.monotonic()
+                    stamp = datetime.now(timezone.utc)
+                    if not ok or image is None:
+                        raise ValueError("camera_disconnected")
+                    if lens:
+                        params = json.loads(lens)
+                        if params["size"] != list(image.shape[1::-1]):
+                            raise ValueError("lens_resolution_mismatch")
+                        image = cv.undistort(
+                            image,
+                            np.array(params["K"], float),
+                            np.array(params["D"], float),
+                        )
+                    if cfg.orientation != "0":
+                        image = np.rot90(image, -int(cfg.orientation) // 90)
+                    if previous_size is not None and image.shape != previous_size:
+                        session = uuid.uuid4().hex
+                    previous_size = image.shape
+                    ok, buf = cv.imencode(".jpg", image, [cv.IMWRITE_JPEG_QUALITY, 90])
+                    if not ok:
+                        raise ValueError("camera_encode_failed")
+                    if previous is not None:
+                        fps = 0.8 * fps + 0.2 / max(now - previous, 0.0001)
+                    previous = now
+                    encoded = base64.b64encode(buf).decode()
+                    self.sequence += 1
+                    frame = CameraSnapshot(
+                        mode=cfg.camera,
+                        source=source,
+                        session=session,
+                        width=image.shape[1],
+                        height=image.shape[0],
+                        frame_id=self.sequence,
+                        created_at=stamp,
+                        fps=round(fps, 1),
+                        media_type="image/jpeg",
+                        data_base64=encoded,
+                        data_url="data:image/jpeg;base64," + encoded,
+                    )
+                    frame._received = now
+                    with self.lock:
+                        self.latest, self.updated, self.error = frame, now, ""
+                        self.lock.notify_all()
+                    if cap is None:
+                        self.stop.wait(0.25)
+            except Exception as exc:
+                with self.lock:
+                    self.latest = None
+                    self.error = (
+                        str(exc)
+                        if isinstance(exc, ValueError)
+                        else "camera_read_failed"
+                    )
+                    self.lock.notify_all()
+            finally:
+                if cap is not None:
+                    cap.release()
+            self.stop.wait(2)
 
 
 MOCK_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">

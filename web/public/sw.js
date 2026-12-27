@@ -1,4 +1,4 @@
-const CACHE_NAME = "cookbot-pwa-v1";
+const CACHE_NAME = "cookbot-pwa-v3";
 const APP_SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -25,6 +25,7 @@ self.addEventListener("fetch", (event) => {
     "/health",
     "/state",
     "/camera",
+    "/vision",
     "/estop",
     "/home",
     "/calibration",

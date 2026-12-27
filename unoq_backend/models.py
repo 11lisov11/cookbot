@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 
 def utc_now() -> datetime:
@@ -36,7 +36,8 @@ class SystemState(BaseModel):
     services: dict[str, str] = Field(default_factory=dict)
     axes: list[AxisState] = Field(default_factory=list)
     gripper: GripperState = Field(default_factory=GripperState)
-    limit_switches: dict[str, bool] = Field(default_factory=dict)
+    limit_switches: dict[str, bool | None] = Field(default_factory=dict)
+    estop_input: bool | None = None
     queue_depth: int = 0
     last_error: str | None = None
     updated_at: datetime = Field(default_factory=utc_now)
@@ -81,7 +82,14 @@ class GripperRequest(BaseModel):
 
 
 class CameraSnapshot(BaseModel):
-    mode: Literal["mock", "libcamera"]
+    _received: float | None = PrivateAttr(default=None)
+    mode: Literal["mock", "libcamera", "usb", "sample"]
+    frame_id: int = 0
+    source: str = ""
+    width: int = 640
+    height: int = 360
+    fps: float = 0
+    session: str = ""
     media_type: str
     data_base64: str
     data_url: str
@@ -178,6 +186,7 @@ class AIPlan(BaseModel):
 
 
 class AICommandResponse(BaseModel):
+    vision: dict[str, Any] | None = None
     accepted: bool
     plan: AIPlan | None = None
     rejected_reason: str | None = None
@@ -198,6 +207,7 @@ class RecipePreflightResponse(BaseModel):
 
 
 class RecipeRunResponse(BaseModel):
+    vision: dict[str, Any] | None = None
     recipe_id: str
     accepted: bool
     executed_steps: int = 0

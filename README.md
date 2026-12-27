@@ -2,7 +2,25 @@
 
 [![CookBot checks](https://github.com/11lisov11/cookbot/actions/workflows/check.yml/badge.svg)](https://github.com/11lisov11/cookbot/actions/workflows/check.yml)
 
-CookBot Robot Cook Assistant is a no-hardware MVP for an Arduino UNO Q + Arduino Mega robot cook workflow. The UNO Q runs the FastAPI backend, PWA, camera/AI mocks, safety layer, and recipe engine. The Arduino Mega remains the low-level motion controller.
+CookBot runs a local PWA and FastAPI backend. The target uses one UNO Q with
+its integrated STM32U585, Arduino Router Bridge and a candidate CNC Shield V3.00.
+Physical outputs are unavailable. Mega/RAMPS and Bluetooth below are legacy
+bench profiles. Existing motion evidence applies only to that bench.
+
+**[Поиск чашки на ПК и UNO Q](docs/vision_ru.md)** · **[Проверки CNC и Bridge](docs/unoq_cnc_ru.md)**
+
+Optional PC demo with a real detector on a test photograph (PowerShell):
+
+```powershell
+python -m pip install -r requirements.txt -r requirements-vision.txt
+python scripts/install_vision.py --sample
+npm --prefix web ci
+npm --prefix web run build
+./scripts/vision_pc.ps1 -Sample
+```
+
+Open http://127.0.0.1:8767 and submit «Найди чашку». Omit `-Sample` to select
+a local DirectShow camera. The demo never sends images to an AI service.
 
 This repository starts safe by default: simulator mode, fake Mega, mock camera, and mock AI. It does not require real hardware, a camera, or an AI API key.
 
@@ -148,7 +166,7 @@ The simulator exposes `joint_1`, `joint_2`, `joint_3`, and `gripper` as safe pla
 - `DELETE /simulator/faults`
 - `GET /ws/state`
 
-## Firmware
+## Legacy Mega firmware
 
 Compile the Mega skeleton:
 

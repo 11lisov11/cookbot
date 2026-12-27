@@ -1,6 +1,7 @@
 import asyncio
 import re
 import socket
+import yaml
 import time
 from abc import ABC, abstractmethod
 from typing import Any, Callable
@@ -17,6 +18,132 @@ class MegaTransport(ABC):
 
     def close(self) -> None:
         return None
+
+
+class SimulatedRouter:
+    """Same locked RPC wire contract as the UNO Q sketch."""
+
+    def __init__(self):
+        self.sequence = self.fault = 0
+
+    def call(self, method, version, seq, op, axis, delta, period, timeout):
+        if method != "cookbot_v1":
+            raise ValueError("unknown_method")
+        if op == 2:
+            self.fault = 1
+        rc = 1 if version != 1 else 2 if seq <= self.sequence else 0
+        if not rc:
+            self.sequence = seq
+            if op == 3:
+                self.fault = 0
+            elif op == 4:
+                self.fault, rc = 4, 4
+            elif op not in (0, 1, 2):
+                rc = 3
+        return f"1,{seq},{self.sequence},{rc},{self.fault},0,0"
+
+    def disconnect(self):
+        pass
+
+
+class BridgeTransport(MegaTransport):
+    """Read-only apart from explicit stop/reset. Never replay a failed request."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.client = SimulatedRouter() if cfg.mega_transport == "bridge_sim" else None
+        self.sequence = 0
+        self.lock = asyncio.Lock()
+        self.profile = yaml.safe_load(
+            (cfg.config_dir / "unoq_cnc.yaml").read_text(encoding="utf-8")
+        )
+        slots = self.profile["slots"]
+        pins = [
+            s[key]
+            for s in slots.values()
+            for key in ("step", "dir", "min")
+            if s[key] is not None
+        ]
+        pins.append(self.profile["common_enable"]["pin"])
+        if (
+            set(slots) != set("XYZA")
+            or {s["logical"] for s in slots.values()} != {"A", "B", "C", "E0"}
+            or set(pins) != set(range(2, 14))
+            or len(pins) != 12
+            or any((s["min"] is None) != (s["logical"] == "E0") for s in slots.values())
+            or self.profile["verified"] is not False
+        ):
+            raise ValueError("invalid_unoq_profile")
+
+    def _exchange(self, op):
+        if self.client is None:
+            from arduino.router_bridge import Bridge
+
+            self.client = Bridge()
+            if not self.client.connect(timeout=2):
+                raise TimeoutError("router_unavailable")
+        self.sequence += 1
+        reply = self.client.call("cookbot_v1", 1, self.sequence, op, 0, 0, 0, timeout=1)
+        version, seq, last, rc, fault, enabled, verified = map(int, reply.split(","))
+        if version != 1 or seq != self.sequence or enabled or verified:
+            raise ValueError("invalid_or_unlocked_mcu")
+        if rc or last != seq:
+            self.sequence = max(last, self.sequence)
+            raise ValueError("bridge_rejected")
+        return fault
+
+    async def send(self, command, args=None):
+        request = build_request(command, args)
+        if command not in {
+            "hello",
+            "ping",
+            "get_state",
+            "get_hardware_config",
+            "get_firmware_status",
+            "estop",
+            "clear_estop",
+        }:
+            return MegaResponse(id=request.id, ok=False, error="unoq_motion_locked")
+        async with self.lock:
+            try:
+                fault = await asyncio.to_thread(
+                    self._exchange,
+                    {"ping": 1, "estop": 2, "clear_estop": 3}.get(command, 0),
+                )
+            except Exception as exc:
+                await asyncio.to_thread(self.close)
+                raise RuntimeError(f"bridge_error:{exc}") from exc
+        status = dict(
+            protocol_version=1,
+            controller="STM32U585",
+            motion_enabled=False,
+            inputs_verified=False,
+            inputs=dict(A_MIN=None, B_MIN=None, C_MIN=None, ESTOP=None),
+            ready_for_real_motion=False,
+            fault=fault,
+        )
+        data = {"firmware_status": status}
+        if command == "get_hardware_config":
+            data["profile"] = self.profile
+        if command in {"get_state", "estop", "clear_estop"}:
+            data["state"] = dict(
+                mode=self.cfg.mode,
+                estop=fault == 1,
+                limit_switches=dict(A_MIN=None, B_MIN=None, C_MIN=None),
+                estop_input=None,
+                motion_enabled=False,
+                last_error=f"mcu_fault:{fault}" if fault else None,
+                services=dict(
+                    mega=self.cfg.mega_transport, camera=self.cfg.camera, ai=self.cfg.ai
+                ),
+            )
+        return MegaResponse(id=request.id, ok=True, data=data)
+
+    def close(self):
+        if self.client is not None:
+            self.client.disconnect()
+            if self.cfg.mega_transport != "bridge_sim":
+                self.client = None
 
 
 class LocalFakeMegaTransport(MegaTransport):

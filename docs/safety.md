@@ -1,5 +1,9 @@
 # CookBot Safety
 
+UNO Q Bridge and bridge_sim cannot enable physical outputs. Only the legacy
+Mega profile uses the gate and evidence described below. An observation,
+calibration or model prediction can never authorize motion.
+
 CookBot safety rules for the MVP:
 
 - Real motion is blocked by default.

@@ -27,6 +27,13 @@ jobs:
       - name: Python tests
         run: python -m pytest tests/
 
+      - name: Local CPU vision and Bridge SDK
+        run: |
+          python -m pip install -r requirements-vision.txt -r requirements-bridge.txt
+          python scripts/install_vision.py --sample
+          python -m pytest tests/test_vision.py tests/test_bridge.py tests/test_relay*.py
+          bash -n scripts/vision_linux.sh
+
       - name: Python compile
         run: python -m compileall unoq_backend
 
@@ -47,6 +54,8 @@ jobs:
           npm run build
 
       - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: "1.4.1"
 
       - name: Arduino Mega compile
         run: |
@@ -55,6 +64,12 @@ jobs:
           arduino-cli compile --fqbn arduino:avr:mega mega_firmware/cookbot_mega_firmware
           arduino-cli compile --fqbn arduino:avr:mega --build-property "build.extra_flags=-DCOOKBOT_BENCH_OUTPUTS_ENABLED=1" mega_firmware/cookbot_mega_firmware
           arduino-cli compile --fqbn arduino:avr:mega --build-property "build.extra_flags=-DCOOKBOT_HARDWARE_CONFIGURED=1 -DCOOKBOT_RAMPS14_COMMISSIONING=1 -DCOOKBOT_BLUETOOTH_UART_ENABLED=1 -DCOOKBOT_BLUETOOTH_UART_PORT=2 -DCOOKBOT_BLUETOOTH_BAUD=9600UL" mega_firmware/cookbot_mega_firmware
+
+      - name: UNO Q locked MCU
+        run: |
+          arduino-cli core install arduino:zephyr@0.90.0
+          arduino-cli lib install --no-deps ArxContainer@0.7.0 ArxTypeTraits@0.3.2 DebugLog@0.8.4 MsgPack@0.4.2 Arduino_RPClite@0.2.1 Arduino_RouterBridge@0.4.1
+          arduino-cli compile --fqbn arduino:zephyr:unoq unoq_firmware/cookbot_unoq
 
       - name: PlatformIO Mega compile
         run: |

@@ -8,7 +8,7 @@ requires_verified_workspace: false
 requires_real_motion: false
 steps:
   - type: recipe_note
-    text: Camera inspection demo captures a mock snapshot without moving any axis.
+    text: Inspect a local camera frame without moving any axis.
   - type: snapshot
   - type: wait
     seconds: 0.05

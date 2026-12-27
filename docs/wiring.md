@@ -1,5 +1,8 @@
 # CookBot Wiring
 
+For the new single-board target see [UNO Q and CNC Shield](unoq_cnc_ru.md).
+The following legacy RAMPS connections do not transfer to the CNC Shield.
+
 Verified project facts:
 
 - UNO Q communicates with Arduino Mega over USB Serial or Bluetooth Classic

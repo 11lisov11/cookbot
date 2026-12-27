@@ -1,0 +1,13 @@
+project: CookBot
+ready_for_real_motion: false
+items:
+  - {id: pin_map, label: Verify continuity and independent slot A}
+  - {id: bridge, label: Verify router socket and MCU response under load}
+  - {id: levels, label: Scope logic levels and boot/reset states}
+  - {id: drivers, label: Identify carriers and measure Vref and cooling}
+  - {id: limits, label: Verify three switches and open wire behavior}
+  - {id: enable, label: Verify common EN and hardware inhibit}
+  - {id: power, label: Check fused VMOT and no backfeed}
+  - {id: estop, label: Measure independent power cut and watchdog}
+  - {id: travel, label: Measure mechanical travel and feedback}
+  - {id: frame, label: Measure table to base transform}
