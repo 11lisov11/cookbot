@@ -3,7 +3,6 @@ import {
   Bluetooth,
   Bot,
   Calculator,
-  Camera,
   CheckCircle2,
   Code2,
   Download,
@@ -23,6 +22,7 @@ import {
   XCircle
 } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import VisionPanel from "./VisionPanel";
 
 type AxisState = {
   id: string;
@@ -73,11 +73,6 @@ type WorkspaceModel = {
   zones: Array<{ id: string; name: string; kind: string; description: string; verified: boolean }>;
 };
 
-type CameraSnapshot = {
-  data_url: string;
-  media_type: string;
-  created_at: string;
-};
 
 type DiagnosticCheck = {
   name: string;
@@ -230,7 +225,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
 export default function App() {
   const [state, setState] = useState<SystemState | null>(null);
-  const [snapshot, setSnapshot] = useState<CameraSnapshot | null>(null);
+  const [search, setSearch] = useState("");
   const [recipes, setRecipes] = useState<RecipeSummary[]>([]);
   const [runtime, setRuntime] = useState<RecipeRuntimeStatus | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceModel | null>(null);
@@ -264,8 +259,8 @@ export default function App() {
   const [axisTargets, setAxisTargets] = useState<Record<string, number>>({});
   const [gripperTarget, setGripperTarget] = useState(0);
   const [aiCommand, setAiCommand] = useState("look at the workspace");
-  const [useStream, setUseStream] = useState(true);
   const [message, setMessage] = useState("Connecting to CookBot");
+  const isBridge = settings?.mega_transport.startsWith("bridge");
 
   const wsUrl = useMemo(() => {
     const suffix = apiToken.trim() ? `?cookbot_token=${encodeURIComponent(apiToken.trim())}` : "";
@@ -291,9 +286,8 @@ export default function App() {
         api<PublicSettings>("/settings"),
         api<VersionResponse>("/version")
       ]);
-      const [nextState, nextSnapshot, nextRecipes] = await Promise.all([
+      const [nextState, nextRecipes] = await Promise.all([
         api<SystemState>("/state"),
-        api<CameraSnapshot>("/camera/snapshot"),
         api<RecipeSummary[]>("/recipes")
       ]);
       const [
@@ -324,7 +318,6 @@ export default function App() {
       setState(nextState);
       setSettings(nextSettings);
       setVersion(nextVersion);
-      setSnapshot(nextSnapshot);
       setRecipes(nextRecipes);
       setRuntime(nextRuntime);
       setWorkspace(nextWorkspace);
@@ -339,7 +332,7 @@ export default function App() {
       setVendorProfile(nextVendorProfile);
       setAxisTargets((previous) => seedTargets(previous, nextState));
       setGripperTarget(nextState.gripper.position);
-      setMessage("CookBot ready in no-hardware mode");
+      setMessage(nextSettings.mode + " · " + nextSettings.camera);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "CookBot request failed");
     }
@@ -365,6 +358,11 @@ export default function App() {
 
   function submitAi(event: FormEvent) {
     event.preventDefault();
+    if (/^найди\s+(чашку|бутылку|яблоко)[.!?]?$/iu.test(aiCommand.trim())) {
+      setSearch(aiCommand.trim());
+      document.getElementById("vision")?.scrollIntoView();
+      return;
+    }
     runAction("AI plan checked by safety layer", async () => {
       const response = await api<{ accepted: boolean; rejected_reason: string | null }>("/ai/command", {
         method: "POST",
@@ -502,11 +500,6 @@ export default function App() {
     }
   }
 
-  function cameraStreamUrl() {
-    const token = localStorage.getItem("cookbot_api_token");
-    const suffix = token ? `?cookbot_token=${encodeURIComponent(token)}` : "";
-    return `${backendUrl}/camera/stream${suffix}`;
-  }
 
   function panelClass(tab: TabId, base = "panel") {
     return activeTab === tab ? base : `${base} hidden`;
@@ -537,7 +530,7 @@ export default function App() {
       </header>
 
       <section className="status-strip" aria-live="polite">
-        <StatusPill label="Mega" value={state?.services.mega || "unknown"} ok={state?.services.mega !== "error"} />
+        <StatusPill label="Controller" value={state?.services.mega || "unknown"} ok={state?.services.mega !== "error"} />
         <StatusPill label="Camera" value={state?.services.camera || "unknown"} ok />
         <StatusPill label="AI" value={state?.services.ai || "unknown"} ok />
         <StatusPill label="Homed" value={state?.homed ? "yes" : "no"} ok={Boolean(state?.homed)} />
@@ -558,7 +551,7 @@ export default function App() {
           <div className="settings-grid">
             <div className="diagnostic-item warn">
               <strong>No-hardware product mode</strong>
-              <span>Simulator, fake Mega, mock camera, and mock AI are expected. Real motion stays locked.</span>
+              <span>Камера работает независимо от приводов. Физическое движение заблокировано в профиле UNO Q.</span>
             </div>
             <label className="token-field">
               <span>Backend URL</span>
@@ -590,25 +583,7 @@ export default function App() {
       </nav>
 
       <div className="work-grid">
-        <section className={panelClass("control", "panel camera-panel")}>
-          <div className="panel-title">
-            <Camera size={19} />
-            <h2>Camera</h2>
-            <button className="icon-button" title="Toggle stream" onClick={() => setUseStream((value) => !value)}>
-              <Play size={18} />
-            </button>
-            <button className="icon-button" title="Refresh camera" onClick={refreshAll}>
-              <RefreshCw size={18} />
-            </button>
-          </div>
-          {useStream ? (
-            <img src={cameraStreamUrl()} alt="CookBot mock camera stream" />
-          ) : snapshot ? (
-            <img src={snapshot.data_url} alt="CookBot mock camera" />
-          ) : (
-            <div className="empty">No image</div>
-          )}
-        </section>
+        {activeTab === "control" && <VisionPanel key={currentApiBase()} api={api} search={search} setSearch={setSearch} />}
 
         <section className={panelClass("control")}>
           <div className="panel-title">
@@ -761,11 +736,15 @@ export default function App() {
                 <button
                   disabled={recipe.locked}
                   onClick={() =>
-                    runAction(`${recipe.name} requested`, () =>
-                      api(`/recipes/${recipe.id}/run`, {
+                    runAction(`${recipe.name} requested`, async () => {
+                      const result = await api<{vision?: unknown}>(`/recipes/${recipe.id}/run`, {
                         method: "POST"
-                      })
-                    )
+                      });
+                      if (result.vision) {
+                        setSearch("Найди чашку");
+                        setActiveTab("control");
+                      }
+                    })
                   }
                 >
                   <Play size={16} />
@@ -831,6 +810,13 @@ export default function App() {
             <h2>Hardware Gate</h2>
           </div>
           <div className="diagnostic-list">
+            {isBridge ? (
+              <div className="diagnostic-item warn">
+                <strong>UNO Q · {settings?.mega_transport}</strong>
+                <span>Bridge RPC v1 · {diagnostic("unoq_bridge_v1")?.detail || "нет ответа"}</span>
+                <span>Выходы отключены. Концевики не проверены.</span>
+              </div>
+            ) : <>
             <div className={`diagnostic-item ${settings?.mega_transport === "bluetooth_rfcomm" && settings.bluetooth_configured ? "ok" : "warn"}`}>
               <strong><Bluetooth size={16} /> Mega Bluetooth</strong>
               <span>
@@ -858,6 +844,7 @@ export default function App() {
               <strong>bench mode</strong>
               <span>Compile with cookbot_mega2560_bench, unlock with BENCH_ONLY, pulse one explicit pin, then lock again.</span>
             </div>
+            </>}
             <div className={`diagnostic-item ${commissioningGuide?.real_motion_locked ? "ok" : "warn"}`}>
               <strong>commissioning guide</strong>
               <span>{commissioningGuide?.real_motion_locked ? "real motion locked; scripts only" : "guide unavailable"}</span>

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 echo "CookBot: pytest"
+bash -n scripts/vision_linux.sh
 python -m pytest tests/
 
 echo "CookBot: compileall"
@@ -28,6 +29,7 @@ echo "CookBot: web build"
 
 echo "CookBot: Arduino Mega compile"
 if command -v arduino-cli >/dev/null 2>&1; then
+  arduino-cli compile --fqbn arduino:zephyr:unoq unoq_firmware/cookbot_unoq
   arduino-cli compile --fqbn arduino:avr:mega mega_firmware/cookbot_mega_firmware
   arduino-cli compile --fqbn arduino:avr:mega --build-property "build.extra_flags=-DCOOKBOT_BENCH_OUTPUTS_ENABLED=1" mega_firmware/cookbot_mega_firmware
   arduino-cli compile --fqbn arduino:avr:mega --build-property "build.extra_flags=-DCOOKBOT_HARDWARE_CONFIGURED=1 -DCOOKBOT_RAMPS14_COMMISSIONING=1 -DCOOKBOT_BLUETOOTH_UART_ENABLED=1 -DCOOKBOT_BLUETOOTH_UART_PORT=2 -DCOOKBOT_BLUETOOTH_BAUD=9600UL" mega_firmware/cookbot_mega_firmware

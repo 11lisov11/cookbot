@@ -1,4 +1,12 @@
-Ты опытный robotics / embedded Linux / Arduino / AI-agent разработчик. Нужно создать программное обеспечение для робота-повара CookBot на базе Arduino UNO Q + Arduino Mega + роботизированной arm-руки с AliExpress.
+# Действующая цель CookBot
+
+Одна UNO Q, локальное зрение USB UVC и встроенный STM32U585 через Arduino
+Router Bridge. CNC Shield V3.00 требует проверки на стенде. Физические выходы
+заблокированы. См. CODEX_TASKS_RU.md и docs/vision_ru.md. Все требования
+к обязательной Mega, RAMPS и внешней связи ниже относятся к прежнему стенду.
+Симулятор без камеры, старые профили и результаты измерений сохраняются.
+
+# Исходное задание для стенда Mega
 
 # Project Identity
 

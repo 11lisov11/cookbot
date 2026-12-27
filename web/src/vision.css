@@ -1,0 +1,73 @@
+.vision {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 90px;
+}
+.vision form,
+.vision footer {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.vision input {
+  min-width: 0;
+  flex: 1;
+  width: 100%;
+  background: #111315;
+  color: white;
+  border: 1px solid #49565a;
+  border-radius: 6px;
+  padding: 8px;
+}
+.vision strong {
+  color: #79d1b8;
+}
+.vision small,
+.measure {
+  color: #bac7ca;
+  font-variant-numeric: tabular-nums;
+}
+.measure {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  font-size: 14px;
+}
+.viewfinder {
+  position: relative;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.viewfinder img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.viewfinder span {
+  position: absolute;
+  border: 2px solid #61ffcf;
+  box-shadow: 0 0 0 1px #0009;
+}
+.viewfinder b,
+.viewfinder span::after {
+  position: absolute;
+  color: #071b1c;
+  background: #61ffcf;
+  padding: 1px 5px;
+}
+.viewfinder > b {
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+}
+.viewfinder span::after {
+  content: "";
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 4px;
+  border: 1px solid #142b30;
+  border-radius: 50%;
+}

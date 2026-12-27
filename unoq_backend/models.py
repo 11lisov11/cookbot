@@ -81,7 +81,13 @@ class GripperRequest(BaseModel):
 
 
 class CameraSnapshot(BaseModel):
-    mode: Literal["mock", "libcamera"]
+    mode: Literal["mock", "libcamera", "usb", "sample"]
+    frame_id: int = 0
+    source: str = ""
+    width: int = 640
+    height: int = 360
+    fps: float = 0
+    session: str = ""
     media_type: str
     data_base64: str
     data_url: str
@@ -178,6 +184,7 @@ class AIPlan(BaseModel):
 
 
 class AICommandResponse(BaseModel):
+    vision: dict[str, Any] | None = None
     accepted: bool
     plan: AIPlan | None = None
     rejected_reason: str | None = None
@@ -198,6 +205,7 @@ class RecipePreflightResponse(BaseModel):
 
 
 class RecipeRunResponse(BaseModel):
+    vision: dict[str, Any] | None = None
     recipe_id: str
     accepted: bool
     executed_steps: int = 0

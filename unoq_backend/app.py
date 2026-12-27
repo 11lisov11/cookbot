@@ -11,7 +11,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from .ai import MockAIClient, OpenAICompatibleClient
-from .camera import LibcameraStillCamera, MockCamera
+from .camera import LibcameraStillCamera, MockCamera, SharedCamera
+from .vision import TablePoints, Vision, search_label
+from .observations import Observation, inbox
 from .config import Settings, get_settings
 from .cookbot_logging import CookBotJsonLogger
 from .fake_mega import FakeMegaDevice
@@ -68,6 +70,7 @@ from .recipes import RecipeEngine
 from .safety import SafetyValidator
 from .simulator import CookBotSimulator
 from .transports import (
+    BridgeTransport,
     BluetoothRfcommMegaTransport,
     LocalFakeMegaTransport,
     MegaTransport,
@@ -109,7 +112,8 @@ ERROR_TAXONOMY = {
         "bluetooth_address_invalid",
         "bluetooth_rfcomm_error",
     ],
-    "camera_error": ["camera_disabled"],
+    "camera_error": ["camera_disabled", "camera_unavailable", "camera_disconnected",
+                     "camera_stale", "camera_changed", "weights_missing", "detector_failed"],
     "ai_error": ["forbidden_ai_step", "invalid_move_joint_payload", "invalid_gripper_payload"],
     "recipe_error": ["unknown_recipe", "recipe_locked", "forbidden_recipe_step"],
     "config_error": [
@@ -165,13 +169,17 @@ class CookBotController:
         self.transport = self._build_transport(settings)
         self.safety = SafetyValidator()
         self.camera = self._build_camera(settings)
+        self.vision = Vision(settings, self.camera)
         self.ai = self._build_ai(settings)
         self.recipes = RecipeEngine(settings.recipes_dir)
         self.recipe_runtime = RecipeRuntime()
         self.calibration = CalibrationStore(settings.calibration_path)
         self.calibration_wizard = CalibrationWizard()
         self.workspace = WorkspaceStore(settings.workspace_path)
-        self.hardware_readiness = HardwareReadinessStore(settings.hardware_readiness_path)
+        self.hardware_readiness = HardwareReadinessStore(
+            settings.config_dir / "unoq_readiness.yaml" if isinstance(self.transport, BridgeTransport)
+            else settings.hardware_readiness_path
+        )
         self.logger = CookBotJsonLogger(settings.log_path)
         self._configure_services()
 
@@ -281,19 +289,23 @@ class CookBotController:
                     ),
                 )
             )
-        await add_transport_check("mega_hello", "hello")
-        await add_transport_check("mega_ping", "ping")
-        await add_transport_check("mega_state", "get_state")
-        await add_transport_check("mega_capabilities", "get_capabilities")
-        await add_transport_check("mega_hardware_config", "get_hardware_config")
-        await add_transport_check("mega_limit_switches", "get_limit_switches")
-        await add_transport_check("mega_self_test", "self_test")
-        await add_transport_check("mega_firmware_status", "get_firmware_status")
-        await add_transport_check("mega_motion_profile", "get_motion_profile")
-        await add_transport_check("mega_inputs", "read_inputs")
+        if isinstance(self.transport, BridgeTransport):
+            await add_transport_check("unoq_bridge_v1", "ping")
+            checks.append(DiagnosticCheck(name="unoq_gpio", ok=True, detail="locked; inputs unverified"))
+        else:
+            await add_transport_check("mega_hello", "hello")
+            await add_transport_check("mega_ping", "ping")
+            await add_transport_check("mega_state", "get_state")
+            await add_transport_check("mega_capabilities", "get_capabilities")
+            await add_transport_check("mega_hardware_config", "get_hardware_config")
+            await add_transport_check("mega_limit_switches", "get_limit_switches")
+            await add_transport_check("mega_self_test", "self_test")
+            await add_transport_check("mega_firmware_status", "get_firmware_status")
+            await add_transport_check("mega_motion_profile", "get_motion_profile")
+            await add_transport_check("mega_inputs", "read_inputs")
 
         try:
-            snapshot = self.snapshot()
+            snapshot = await asyncio.to_thread(self.snapshot)
             checks.append(DiagnosticCheck(name="camera", ok=True, detail=snapshot.media_type))
         except Exception as exc:
             checks.append(DiagnosticCheck(name="camera", ok=False, detail=str(exc)))
@@ -406,9 +418,13 @@ class CookBotController:
                 yield frame
                 await asyncio.sleep(0.25)
             return
-        count = frame_count or 1
-        for _ in range(count):
-            snapshot = self.camera.snapshot()
+        while frame_count is None or frame_count > 0:
+            try:
+                snapshot = await asyncio.to_thread(self.snapshot)
+            except ValueError:
+                return
+            if frame_count is not None:
+                frame_count -= 1
             raw = base64.b64decode(snapshot.data_base64)
             yield (
                 b"--frame\r\n"
@@ -513,6 +529,9 @@ class CookBotController:
         return await self.state()
 
     def ai_command(self, request: AICommandRequest) -> AICommandResponse:
+        label = search_label(request.command)
+        if label:
+            return AICommandResponse(accepted=True, vision=self.vision.observe(label))
         snapshot_data_url = self.snapshot().data_url if request.include_snapshot and self.settings.camera == "mock" else None
         plan = self.ai.plan(request.command, request.include_snapshot, snapshot_data_url=snapshot_data_url)
         try:
@@ -544,7 +563,12 @@ class CookBotController:
                 rejected_reason=",".join(preflight.reasons),
             )
         recipe = self.recipes.get(recipe_id)
+        if recipe.id == "camera_inspection_demo" and any(
+            step.get("type") not in {"snapshot", "recipe_note", "wait"} for step in recipe.steps
+        ):
+            raise ValueError("observation_only")
         self.recipe_runtime.start(recipe.id, len(recipe.steps))
+        inspection = None
         executed = 0
         for index, step in enumerate(recipe.steps, start=1):
             if self.recipe_runtime.status.aborted:
@@ -555,11 +579,18 @@ class CookBotController:
                     rejected_reason="recipe_aborted",
                 )
             self.recipe_runtime.step_started(index)
-            await self._execute_recipe_step(step)
+            if recipe.id == "camera_inspection_demo" and step["type"] == "snapshot":
+                try:
+                    inspection = await asyncio.to_thread(self.vision.observe, "cup")
+                except ValueError:
+                    self.recipe_runtime.abort()
+                    raise
+            else:
+                await self._execute_recipe_step(step)
             executed += 1
         self.recipe_runtime.complete()
         self.logger.event("recipe", "run_complete", command_id=recipe_id, state_after=(await self.state()).model_dump())
-        return RecipeRunResponse(recipe_id=recipe_id, accepted=True, executed_steps=executed)
+        return RecipeRunResponse(recipe_id=recipe_id, accepted=True, executed_steps=executed, vision=inspection)
 
     def recipe_status(self) -> RecipeRuntimeStatus:
         return self.recipe_runtime.status
@@ -604,7 +635,10 @@ class CookBotController:
         return self.workspace.load()
 
     def hardware_readiness_model(self) -> HardwareReadinessResponse:
-        return self.hardware_readiness.load()
+        report = self.hardware_readiness.load()
+        if isinstance(self.transport, BridgeTransport):
+            report.ready_for_real_motion = False
+        return report
 
     def hardware_gate_report(self) -> HardwareGateReport:
         readiness = self.hardware_readiness_model()
@@ -620,7 +654,10 @@ class CookBotController:
                     detail=f"COOKBOT_MODE={self.settings.mode}; real motion requires hardware.",
                 )
             )
-        if self.settings.mega_transport not in {"serial", "bluetooth_rfcomm"}:
+        if isinstance(self.transport, BridgeTransport):
+            blockers.append(HardwareGateBlocker(id="unoq_locked", label="UNO Q",
+                                                detail="No GPIO driver installed"))
+        elif self.settings.mega_transport not in {"serial", "bluetooth_rfcomm"}:
             blockers.append(
                 HardwareGateBlocker(
                     id="mega_transport_not_hardware",
@@ -678,6 +715,8 @@ class CookBotController:
 
         ready = not blockers
         return HardwareGateReport(
+            required_mega_transport="bridge_locked" if isinstance(self.transport, BridgeTransport) else "serial_or_bluetooth_rfcomm",
+            allowed_mega_transports=[] if isinstance(self.transport, BridgeTransport) else ["serial", "bluetooth_rfcomm"],
             ready_for_real_motion=ready,
             real_motion_locked=not ready,
             hardware_configured=self.settings.hardware_configured,
@@ -704,7 +743,7 @@ class CookBotController:
             ChecklistItem(
                 id="no_hardware_mode",
                 label="No-hardware mode is active",
-                ok=self.settings.mode == "simulator" and self.settings.mega_transport.startswith("fake"),
+                ok=self.settings.mode == "simulator" and self.settings.mega_transport in {"fake","fake_tcp","bridge_sim"},
                 detail=f"{self.settings.mode}/{self.settings.mega_transport}",
             ),
             ChecklistItem(
@@ -716,7 +755,7 @@ class CookBotController:
             ChecklistItem(
                 id="camera",
                 label="Camera boundary is available",
-                ok=state.services.get("camera") in {"mock", "libcamera"},
+                ok=state.services.get("camera") in {"mock", "libcamera", "usb", "sample"},
                 detail=state.services.get("camera", "unknown"),
             ),
             ChecklistItem(
@@ -855,6 +894,15 @@ class CookBotController:
         )
 
     def commissioning_guide(self) -> CommissioningGuideResponse:
+        if isinstance(self.transport, BridgeTransport):
+            return CommissioningGuideResponse(commands=[
+                CommissioningCommand(id="unoq_build", label="STM32U585",
+                    command="arduino-cli compile --fqbn arduino:zephyr:unoq unoq_firmware/cookbot_unoq",
+                    description="Сборка с заблокированными выходами"),
+                CommissioningCommand(id="unoq_camera", label="USB UVC",
+                    command='bash scripts/vision_linux.sh "$COOKBOT_CAMERA_DEVICE"',
+                    description="Проверка камеры при остановленном сервере"),
+            ])
         return CommissioningGuideResponse(
             steps=[
                 ChecklistItem(
@@ -985,6 +1033,8 @@ class CookBotController:
     def schemas(self) -> dict[str, Any]:
         return {
             "SystemState": SystemState.model_json_schema(),
+            "TablePoints": TablePoints.model_json_schema(),
+            "Observation": Observation.model_json_schema(),
             "MegaRequest": MegaRequest.model_json_schema(),
             "MegaResponse": MegaResponse.model_json_schema(),
             "AIPlan": AIPlan.model_json_schema(),
@@ -1027,6 +1077,8 @@ class CookBotController:
             raise ValueError(f"forbidden_recipe_step:{step_type}")
 
     def _build_transport(self, settings: Settings) -> MegaTransport:
+        if settings.mega_transport in {"bridge", "bridge_sim"}:
+            return BridgeTransport(settings)
         if settings.mega_transport == "fake":
             return LocalFakeMegaTransport(self.fake_device)
         if settings.mega_transport == "fake_tcp":
@@ -1045,6 +1097,8 @@ class CookBotController:
         return MockAIClient()
 
     def _build_camera(self, settings: Settings):
+        if settings.camera in ("usb", "sample"):
+            return SharedCamera(settings)
         if settings.camera == "libcamera":
             return LibcameraStillCamera()
         return MockCamera()
@@ -1064,10 +1118,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             yield
         finally:
+            if isinstance(controller.camera, SharedCamera):
+                await asyncio.to_thread(controller.camera.close)
             await asyncio.to_thread(controller.transport.close)
 
     app = FastAPI(title=resolved_settings.api_title, lifespan=lifespan)
     app.state.controller = controller
+    app.include_router(inbox(resolved_settings))
 
     @app.middleware("http")
     async def optional_api_token_guard(request: Request, call_next):
@@ -1076,7 +1133,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             supplied = request.headers.get("X-CookBot-Token") or request.query_params.get("cookbot_token")
             if supplied != token:
                 return JSONResponse(status_code=401, content={"detail": "cookbot_token_required"})
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path.startswith(("/camera/", "/vision/", "/ai/")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     app.add_middleware(
         CORSMiddleware,
@@ -1129,11 +1189,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await controller.state()
 
     @app.get("/camera/snapshot", response_model=CameraSnapshot)
-    async def camera_snapshot() -> CameraSnapshot:
+    def camera_snapshot() -> CameraSnapshot:
         return _safe(controller.snapshot)
+
+    @app.get("/vision/frame")
+    def preview():
+        return _safe(controller.vision.observe)
+
+    @app.post("/vision/table")
+    def table(points: TablePoints):
+        return _safe(lambda: controller.vision.calibrate(points))
+
+    @app.delete("/vision/table")
+    def reset_table():
+        return controller.vision.calibrate(None)
 
     @app.get("/camera/stream")
     async def camera_stream(frames: int | None = Query(default=None, ge=1, le=60)):
+        if resolved_settings.camera == "disabled":
+            raise HTTPException(400, "camera_disabled")
         async def generator():
             async for frame in controller.camera_stream(frames):
                 yield frame
@@ -1195,8 +1269,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await _safe_async(lambda: controller.set_gripper(request))
 
     @app.post("/ai/command", response_model=AICommandResponse)
-    async def ai_command(request: AICommandRequest) -> AICommandResponse:
-        return controller.ai_command(request)
+    def ai_command(request: AICommandRequest) -> AICommandResponse:
+        return _safe(lambda: controller.ai_command(request))
 
     @app.get("/recipes", response_model=list[RecipeSummary])
     async def recipes() -> list[RecipeSummary]:
