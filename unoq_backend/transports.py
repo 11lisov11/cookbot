@@ -118,6 +118,7 @@ class BridgeTransport(MegaTransport):
             controller="STM32U585",
             motion_enabled=False,
             inputs_verified=False,
+            inputs=dict(A_MIN=None, B_MIN=None, C_MIN=None, ESTOP=None),
             ready_for_real_motion=False,
             fault=fault,
         )
@@ -128,6 +129,8 @@ class BridgeTransport(MegaTransport):
             data["state"] = dict(
                 mode=self.cfg.mode,
                 estop=fault == 1,
+                limit_switches=dict(A_MIN=None, B_MIN=None, C_MIN=None),
+                estop_input=None,
                 motion_enabled=False,
                 last_error=f"mcu_fault:{fault}" if fault else None,
                 services=dict(

@@ -25,6 +25,12 @@
 .vision strong {
   color: #79d1b8;
 }
+.pc-observation {
+  display: grid;
+  gap: 6px;
+  padding-block: 10px;
+  border-block: 1px solid #49565a;
+}
 .vision small,
 .measure {
   color: #bac7ca;

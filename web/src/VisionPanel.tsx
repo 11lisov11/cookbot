@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Camera, Search, Scan, Undo2, Square, Trash2 } from "lucide-react";
 import "./vision.css";
+import { ageAtReceipt } from "./visionAge";
 
 type Pair = [number, number];
 type Frame = {
@@ -14,7 +15,10 @@ type Frame = {
   mode: string;
 };
 type Result = {
-  frame: Frame;
+  frame: Frame | null;
+  frame_id?: number;
+  source?: string;
+  label?: string;
   age_ms: number;
   max_age_ms: number;
   test: boolean;
@@ -37,6 +41,9 @@ type Props = {
 };
 const statuses: Record<string, string> = {
   preview: "Обзор",
+  waiting: "Нет данных с ПК",
+  unconfigured: "Приём с ПК не настроен",
+  stale: "Данные с ПК устарели",
   found: "Найдено",
   missing: "Объект не найден",
   multiple: "Несколько объектов · цель не выбрана",
@@ -70,14 +77,10 @@ export default function VisionPanel({ api, search, setSearch }: Props) {
     if (frozen) return;
     if (search) setCommand(search);
     const cancel = new AbortController();
-    let next: number,
-      received = 0,
-      ttl = 0;
+    let next: number, expiry: number, origin = 0;
     setResult(null);
     const tick = window.setInterval(() => {
-      const elapsed = performance.now() - received;
-      setAge(Math.round(elapsed));
-      if (elapsed >= ttl) setResult(null);
+      if (origin) setAge(Math.round(performance.now() - origin));
     }, 100);
     async function update() {
       const start = performance.now();
@@ -92,10 +95,19 @@ export default function VisionPanel({ api, search, setSearch }: Props) {
             ).vision
           : await api<Result>("/vision/frame", { signal: cancel.signal });
         if (cancel.signal.aborted) return;
-        received = start - response.age_ms;
-        ttl = response.max_age_ms;
-        if (performance.now() - received >= ttl) throw Error("Кадр устарел");
-        setAge(Math.round(performance.now() - received));
+        clearTimeout(expiry);
+        const now = performance.now();
+        if (response.frame || response.frame_id) {
+          const age = ageAtReceipt(response.age_ms, now - start, response.processing_ms);
+          const remaining = response.max_age_ms - age;
+          if (remaining <= 0) throw Error("Кадр устарел");
+          origin = now - age;
+          setAge(age);
+          expiry = window.setTimeout(() => {
+            setResult(null);
+            setError(response.source === "pc" ? statuses.stale : "Кадр устарел");
+          }, remaining);
+        }
         setResult(response);
         setError("");
       } catch (e) {
@@ -109,6 +121,7 @@ export default function VisionPanel({ api, search, setSearch }: Props) {
     return () => {
       cancel.abort();
       clearTimeout(next);
+      clearTimeout(expiry);
       clearInterval(tick);
     };
   }, [search, frozen, api]);
@@ -151,11 +164,13 @@ export default function VisionPanel({ api, search, setSearch }: Props) {
     }
   }
   const f = frozen || result?.frame;
+  const pc = result?.source === "pc";
   return (
     <section id="vision" className="panel vision">
       <div className="panel-title">
         <Camera size={19} />
         <h2>Камера</h2>
+        {pc && <strong>{result?.test && "ТЕСТ · "}ПК</strong>}
         {f && (
           <strong>
             {["mock", "sample"].includes(f.mode) ? "ТЕСТ · " : ""}
@@ -194,7 +209,12 @@ export default function VisionPanel({ api, search, setSearch }: Props) {
           )}
         </form>
       )}
-      {f ? (
+      {pc && result ? (
+        <div className="pc-observation" role="status">
+          <strong>{result.label && names[result.label] + " · "}{statuses[result.status]}</strong>
+          {result?.frame_id && <small>Кадр №{result.frame_id} · возраст ≤ {age} мс</small>}
+        </div>
+      ) : f ? (
         <div
           className="viewfinder"
           onClick={(e) => {
@@ -283,16 +303,16 @@ export default function VisionPanel({ api, search, setSearch }: Props) {
         </>
       ) : (
         result &&
-        f && (
+        (f || (pc && result.frame_id)) && (
           <>
-            <small>
+            {f && <small>
               {f.mode === "usb"
                 ? f.source.split(":").slice(0, -2).join(":")
                 : f.mode}{" "}
               · {f.width} × {f.height} · {f.fps} FPS · возраст ≤ {age} мс ·
               анализ {result.processing_ms} мс
-            </small>
-            <strong>{statuses[result.status]}</strong>
+            </small>}
+            {f && <strong>{statuses[result.status]}</strong>}
             {result.objects.map((item, i) => (
               <div key={i}>
                 {i + 1}. {names[item.label]} ·{" "}
@@ -308,10 +328,10 @@ export default function VisionPanel({ api, search, setSearch }: Props) {
             ))}
             <small>
               {result.calibrated
-                ? "Стол · ошибка " + result.errors_mm.join(", ") + " мм"
+                ? pc ? "Стол проверен на ПК" : "Стол · ошибка " + result.errors_mm.join(", ") + " мм"
                 : "Стол не проверен"}
             </small>
-            {["usb", "sample"].includes(f.mode) && (
+            {f && ["usb", "sample"].includes(f.mode) && (
               <footer>
                 <button
                   onClick={() => {

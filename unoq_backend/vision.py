@@ -2,6 +2,7 @@
 
 import base64
 import json
+import math
 import re
 import threading
 import time
@@ -164,6 +165,8 @@ def fit_table(points):
 
 
 def age_ms(frame):
+    if frame._received is not None:
+        return math.ceil((time.monotonic() - frame._received) * 1000)
     return int((datetime.now(timezone.utc) - frame.created_at).total_seconds() * 1000)
 
 
@@ -230,20 +233,24 @@ class Vision:
             self.table = table
             return table
 
-    def observe(self, label=None):
+    def detections(self):
+        if self.cfg.camera not in ("usb", "sample"):
+            raise ValueError("local_camera_required")
+        return self.observe(all_classes=True)
+
+    def observe(self, label=None, *, all_classes=False):
         with self.lock:
             frame = self.frame()
             start = time.monotonic()
             test = frame.mode in ("mock", "sample")
             items = (
-                self.detector.detect(frame) if label and frame.mode != "mock" else []
+                self.detector.detect(frame)
+                if (label or all_classes) and frame.mode != "mock"
+                else []
             )
             if frame.session and self.frame().session != frame.session:
                 self.table = None
                 raise ValueError("camera_changed")
-            age = age_ms(frame)
-            if not 0 <= age < MAX_AGE:
-                raise ValueError("camera_stale")
             table = self.table
             if table and table["valid"] and not self.matches(frame, table):
                 table["valid"] = False
@@ -251,7 +258,8 @@ class Vision:
             matches = [
                 i.copy()
                 for i in items
-                if i["label"] == label and visible(i, items, frame.width, frame.height)
+                if (all_classes or i["label"] == label)
+                and visible(i, items, frame.width, frame.height)
             ]
             if calibrated:
                 for item in matches:
@@ -259,19 +267,49 @@ class Vision:
                         xy = project(table["matrix"], item["center"])
                         if inside(table["mm"], xy):
                             item["estimate_mm"] = [round(v, 1) for v in xy]
-            count = sum(i["label"] == label for i in items)
+
+            def classify(name):
+                count = sum(i["label"] == name for i in items)
+                if count > 1:
+                    return "multiple"
+                if not count:
+                    return "missing"
+                return (
+                    "found" if any(i["label"] == name for i in matches) else "uncertain"
+                )
+
+            elapsed = int((time.monotonic() - start) * 1000)
+            age = age_ms(frame)
+            if not 0 <= age < MAX_AGE:
+                raise ValueError("camera_stale")
+            calibration_id = table["id"] if calibrated else None
+            if all_classes:
+                statuses = {name: classify(name) for name in LABELS.values()}
+                return dict(
+                    frame_id=frame.frame_id,
+                    camera_session=frame.session,
+                    captured_ms=int(frame.created_at.timestamp() * 1000),
+                    age_ms=age,
+                    processing_ms=elapsed,
+                    test=test,
+                    calibration_id=calibration_id,
+                    statuses=statuses,
+                    objects=[
+                        {
+                            k: obj[k]
+                            for k in ("label", "confidence", "center", "estimate_mm")
+                            if k in obj
+                        }
+                        for obj in matches
+                        if statuses[obj["label"]] == "found"
+                    ],
+                )
             status = (
                 "preview"
                 if not label
                 else "mock"
                 if frame.mode == "mock"
-                else "multiple"
-                if count > 1
-                else "found"
-                if matches
-                else "uncertain"
-                if count
-                else "missing"
+                else classify(label)
             )
             return dict(
                 frame=frame.model_dump(mode="json", exclude={"data_base64"}),
@@ -280,9 +318,9 @@ class Vision:
                 test=test,
                 age_ms=age,
                 max_age_ms=MAX_AGE,
-                processing_ms=round((time.monotonic() - start) * 1000, 1),
+                processing_ms=elapsed,
                 calibrated=calibrated,
-                calibration_id=table["id"] if calibrated else None,
+                calibration_id=calibration_id,
                 errors_mm=table["errors_mm"] if calibrated else [],
                 objects=matches,
                 target=matches[0] if status == "found" else None,

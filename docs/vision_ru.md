@@ -80,11 +80,68 @@ for i in {1..100}; do
 done
 ```
 
+## Замер на Windows
+
+Во втором PowerShell после запуска `./scripts/vision_pc.ps1 -Device N` (N замените индексом из `-List`) подождите прогрева. Закройте прочие источники запросов. Выполните:
+
+```powershell
+$body = '{"command":"Найди чашку"}'
+1..100 | ForEach-Object {
+  $t = [Diagnostics.Stopwatch]::StartNew()
+  $r = Invoke-RestMethod http://127.0.0.1:8767/ai/command -Method Post -ContentType 'application/json; charset=utf-8' -Body $body
+  $v = $r.vision
+  [pscustomobject]@{frame=$v.frame.frame_id; fps=$v.frame.fps; age_ms=$v.age_ms; inference_ms=$v.processing_ms; roundtrip_ms=$t.ElapsedMilliseconds}
+} | Export-Csv -NoTypeInformation data/uvc.csv
+```
+
+Сравните частоту захвата и число разных кадров в секунду, медиану и 95-й процентиль возраста и анализа с замером ARM64 выше. Время полного запроса включает анализ, не прибавляйте его целиком к возрасту. При сравнении используйте одно разрешение, освещение и одинаковую разметку.
+
 ## Только наблюдения с ПК на UNO Q
 
-Выберите этот вариант, когда камера остаётся у ПК. Сеанс рассчитан на один backend-получатель и один отправитель. Сгенерируйте три разных значения через `python -c "import secrets; print(secrets.token_hex(24))"`. Задайте их переменными окружения, не добавляйте в Git.
+Один сервер камеры на ПК, один сервер-приёмник и отдельный процесс передачи. Для автономной проверки запустите оба сервера на ПК из корня проекта после установки из первого раздела. В каждом окне активируйте то же окружение. Три разных значения (API приёмника, ключ передачи и ID сеанса) создайте командой `python -c "import secrets; print(secrets.token_hex(24))"` три раза. Передавайте их вне Git и журнала команд.
 
-- На принимающей UNO Q задайте COOKBOT_API_TOKEN, COOKBOT_OBSERVATION_TOKEN, COOKBOT_OBSERVATION_SESSION. Запустите python -m unoq_backend с mock, bridge_sim и localhost. На ПК откройте туннель `ssh -N -L 8768:127.0.0.1:8000 arduino@HOST` по локальной сети. Замените HOST адресом платы.
-- На ПК оставьте локальный сервер камеры на 8767. В другом терминале задайте RECEIVER_API_TOKEN равным COOKBOT_API_TOKEN платы и скопируйте две переменные COOKBOT_OBSERVATION_* только в процесс отправителя. Если ПК защищён отдельным токеном, укажите его в COOKBOT_API_TOKEN отправителя.
-- Выполните `python scripts/send_observations.py http://127.0.0.1:8768 --once`, для непрерывной передачи уберите --once. GET /vision/inbox с заголовками X-CookBot-Token и X-Observation-Token возвращает последнее свежее наблюдение или null. Передаются только метаданные и объекты без изображения. Версия 1, ID сеанса, номер кадра, время захвата и отправки, одноразовый запрос, ID калибровки или null, метка теста. Чужие сеансы и повторные номера отклоняются. Вместо сравнения часов машин суммируются возраст на ПК и длительность запроса по монотонным часам платы. Лимит 1500 мс. После перезапуска отправляющего backend задайте новый ID сеанса на обеих сторонах и перезапустите получателя.
-- Остановите процессы Ctrl+C. Для возврата к симуляции откройте новый терминал без COOKBOT_* и .env, выполните `python -m unoq_backend`. Настройки по умолчанию используют fake и mock.
+1. В первом PowerShell запустите `./scripts/vision_pc.ps1 -Sample` для фото или выберите UVC через `./scripts/vision_pc.ps1 -List` и `./scripts/vision_pc.ps1`. Калибровка и видео остаются на http://127.0.0.1:8767.
+2. Во втором PowerShell запустите приёмник. Для эмуляции MCU достаточно requirements.txt и собранного web/dist. Используйте PowerShell 7.
+
+```powershell
+$env:COOKBOT_API_TOKEN = Read-Host 'API' -MaskInput
+$env:COOKBOT_OBSERVATION_TOKEN = Read-Host 'Relay' -MaskInput
+$env:COOKBOT_OBSERVATION_SESSION = Read-Host 'Session'
+$env:COOKBOT_MODE='simulator'
+$env:COOKBOT_MEGA_TRANSPORT='bridge_sim'
+$env:COOKBOT_CAMERA='pc'
+$env:COOKBOT_BIND='127.0.0.1'
+$env:COOKBOT_PORT='8768'
+.venv/Scripts/python -m unoq_backend
+```
+
+При переносе приёмника на Linux UNO Q замените только шаг 2. Скопируйте проект с web/dist, установите requirements.txt в venv, активируйте его. Камера всё ещё на ПК. На плате:
+
+```bash
+read -rsp 'API: ' COOKBOT_API_TOKEN
+read -rsp 'Relay: ' COOKBOT_OBSERVATION_TOKEN
+read -rp 'Session: ' COOKBOT_OBSERVATION_SESSION
+export COOKBOT_API_TOKEN COOKBOT_OBSERVATION_TOKEN COOKBOT_OBSERVATION_SESSION
+export COOKBOT_MODE=simulator COOKBOT_MEGA_TRANSPORT=bridge_sim COOKBOT_CAMERA=pc
+export COOKBOT_BIND=127.0.0.1 COOKBOT_PORT=8000
+python -m unoq_backend
+```
+
+На ПК держите открытым отдельный туннель `ssh -N -L 8768:127.0.0.1:8000 arduino@HOST` с адресом платы вместо HOST. Токены не передавайте по незащищённой сети.
+
+3. В третьем PowerShell введите те же три значения. Если на локальном сервере камеры задан свой API-ключ, укажите его отдельно в COOKBOT_API_TOKEN отправителя.
+
+```powershell
+$env:RECEIVER_API_TOKEN = Read-Host 'API' -MaskInput
+$env:COOKBOT_OBSERVATION_TOKEN = Read-Host 'Relay' -MaskInput
+$env:COOKBOT_OBSERVATION_SESSION = Read-Host 'Session'
+.venv/Scripts/python scripts/send_observations.py http://127.0.0.1:8768 --local http://127.0.0.1:8767
+```
+
+4. Откройте http://127.0.0.1:8768, задайте этот же Backend URL и только ключ API приёмника. По очереди отправьте «Найди чашку», «Найди бутылку», «Найди яблоко». Рецепт Camera Inspection Demo использует текущий поиск (по умолчанию чашку), API принимает `POST /recipes/camera_inspection_demo/run?label=apple`. На контрольной фотографии есть только чашка. Для сцены с тремя классами используйте `python -m pytest tests/test_relay_http.py` с зависимостями dev и vision.
+
+### Передача и отказ
+
+GET /vision/detections делает один проход. POST /vision/inbox требует X-CookBot-Token и X-Observation-Token. В режиме pc принимается только v2. В пакете ID сеанса передачи, ID сеанса камеры, номер и время кадра, возраст, признак теста, ID калибровки или null, одноразовый nonce, статус каждого класса и только однозначные объекты. Изображений нет. Вне pc сохранён приём v1 для диагностики. GET /vision/inbox с двумя заголовками возвращает свежий пакет без nonce или null.
+
+Общий срок 1500 мс с момента чтения камерой на ПК. Передатчик учитывает возраст с анализом и накладные расходы локального HTTP, затем получает одноразовый код. Приёмник прибавляет время от выдачи кода до чтения результата по своим монотонным часам. Для верхней оценки ответ на запрос кода учитывается с запасом. Синхронизация часов не нужна. Браузер прибавляет время запроса за вычетом анализа этого запроса. Утеря кадра, пустой результат или истечение срока не запускают имитацию. Перезапуск камеры отменяет разметку. После обрыва новые кадры уходят автоматически, прежний пакет не повторяется. Ошибки авторизации и формата требуют исправления конфигурации. После перезапуска серверов со сбросом нумерации смените ID сеанса на обеих сторонах. Остановите процессы Ctrl+C. Для возврата к симуляции запустите `python -m unoq_backend` в чистом терминале без COOKBOT_* и .env.

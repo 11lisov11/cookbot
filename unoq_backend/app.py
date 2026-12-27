@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from .ai import MockAIClient, OpenAICompatibleClient
 from .camera import LibcameraStillCamera, MockCamera, SharedCamera
 from .vision import TablePoints, Vision, search_label
-from .observations import Observation, inbox
+from .observations import Inbox, Observation
 from .config import Settings, get_settings
 from .cookbot_logging import CookBotJsonLogger
 from .fake_mega import FakeMegaDevice
@@ -169,7 +169,8 @@ class CookBotController:
         self.transport = self._build_transport(settings)
         self.safety = SafetyValidator()
         self.camera = self._build_camera(settings)
-        self.vision = Vision(settings, self.camera)
+        self.inbox = Inbox(settings)
+        self.vision = self.inbox if settings.camera == "pc" else Vision(settings, self.camera)
         self.ai = self._build_ai(settings)
         self.recipes = RecipeEngine(settings.recipes_dir)
         self.recipe_runtime = RecipeRuntime()
@@ -305,8 +306,12 @@ class CookBotController:
             await add_transport_check("mega_inputs", "read_inputs")
 
         try:
-            snapshot = await asyncio.to_thread(self.snapshot)
-            checks.append(DiagnosticCheck(name="camera", ok=True, detail=snapshot.media_type))
+            if self.settings.camera == "pc":
+                status = self.inbox.observe()["status"]
+                checks.append(DiagnosticCheck(name="camera", ok=status=="preview", detail="pc:"+status))
+            else:
+                snapshot = await asyncio.to_thread(self.snapshot)
+                checks.append(DiagnosticCheck(name="camera", ok=True, detail=snapshot.media_type))
         except Exception as exc:
             checks.append(DiagnosticCheck(name="camera", ok=False, detail=str(exc)))
 
@@ -406,6 +411,8 @@ class CookBotController:
         return DiagnosticsResponse(ok=all(check.ok for check in checks), checks=checks)
 
     def snapshot(self) -> CameraSnapshot:
+        if self.settings.camera == "pc":
+            raise ValueError("pc_results_only")
         if self.settings.camera == "disabled":
             raise ValueError("camera_disabled")
         return self.camera.snapshot()
@@ -554,7 +561,7 @@ class CookBotController:
             hardware_readiness=self.hardware_readiness_model(),
         )
 
-    async def recipe_run(self, recipe_id: str) -> RecipeRunResponse:
+    async def recipe_run(self, recipe_id: str, label: str = "cup") -> RecipeRunResponse:
         preflight = await self.recipe_preflight(recipe_id)
         if not preflight.ok:
             return RecipeRunResponse(
@@ -581,7 +588,7 @@ class CookBotController:
             self.recipe_runtime.step_started(index)
             if recipe.id == "camera_inspection_demo" and step["type"] == "snapshot":
                 try:
-                    inspection = await asyncio.to_thread(self.vision.observe, "cup")
+                    inspection = await asyncio.to_thread(self.vision.observe, label)
                 except ValueError:
                     self.recipe_runtime.abort()
                     raise
@@ -590,6 +597,8 @@ class CookBotController:
             executed += 1
         self.recipe_runtime.complete()
         self.logger.event("recipe", "run_complete", command_id=recipe_id, state_after=(await self.state()).model_dump())
+        if inspection and self.settings.camera == "pc":
+            inspection = self.inbox.observe(label)
         return RecipeRunResponse(recipe_id=recipe_id, accepted=True, executed_steps=executed, vision=inspection)
 
     def recipe_status(self) -> RecipeRuntimeStatus:
@@ -755,7 +764,7 @@ class CookBotController:
             ChecklistItem(
                 id="camera",
                 label="Camera boundary is available",
-                ok=state.services.get("camera") in {"mock", "libcamera", "usb", "sample"},
+                ok=state.services.get("camera") in {"mock", "libcamera", "usb", "sample", "pc"},
                 detail=state.services.get("camera", "unknown"),
             ),
             ChecklistItem(
@@ -1097,6 +1106,8 @@ class CookBotController:
         return MockAIClient()
 
     def _build_camera(self, settings: Settings):
+        if settings.camera == "pc":
+            return None
         if settings.camera in ("usb", "sample"):
             return SharedCamera(settings)
         if settings.camera == "libcamera":
@@ -1124,7 +1135,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title=resolved_settings.api_title, lifespan=lifespan)
     app.state.controller = controller
-    app.include_router(inbox(resolved_settings))
+    app.include_router(controller.inbox.router)
 
     @app.middleware("http")
     async def optional_api_token_guard(request: Request, call_next):
@@ -1196,16 +1207,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def preview():
         return _safe(controller.vision.observe)
 
+    @app.get("/vision/detections")
+    def detections():
+        if resolved_settings.camera == "pc":
+            raise HTTPException(400, "pc_results_only")
+        return _safe(controller.vision.detections)
+
     @app.post("/vision/table")
     def table(points: TablePoints):
+        if resolved_settings.camera == "pc":
+            raise HTTPException(400, "calibrate_on_pc")
         return _safe(lambda: controller.vision.calibrate(points))
 
     @app.delete("/vision/table")
     def reset_table():
+        if resolved_settings.camera == "pc":
+            raise HTTPException(400, "calibrate_on_pc")
         return controller.vision.calibrate(None)
 
     @app.get("/camera/stream")
     async def camera_stream(frames: int | None = Query(default=None, ge=1, le=60)):
+        if resolved_settings.camera == "pc":
+            raise HTTPException(400, "pc_results_only")
         if resolved_settings.camera == "disabled":
             raise HTTPException(400, "camera_disabled")
         async def generator():
@@ -1281,8 +1304,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await controller.recipe_preflight(recipe_id)
 
     @app.post("/recipes/{recipe_id}/run", response_model=RecipeRunResponse)
-    async def recipe_run(recipe_id: str) -> RecipeRunResponse:
-        return await _safe_async(lambda: controller.recipe_run(recipe_id))
+    async def recipe_run(recipe_id: str, label: str = Query("cup", pattern="^(cup|bottle|apple)$")) -> RecipeRunResponse:
+        return await _safe_async(lambda: controller.recipe_run(recipe_id, label))
 
     @app.get("/recipes/runtime/status", response_model=RecipeRuntimeStatus)
     async def recipe_runtime_status() -> RecipeRuntimeStatus:

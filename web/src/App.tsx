@@ -45,7 +45,7 @@ type SystemState = {
   services: Record<string, string>;
   axes: AxisState[];
   gripper: { position: number; homed: boolean; calibrated: boolean; moving: boolean };
-  limit_switches: Record<string, boolean>;
+  limit_switches: Record<string, boolean | null>;
   queue_depth: number;
   last_error: string | null;
   updated_at: string;
@@ -737,11 +737,13 @@ export default function App() {
                   disabled={recipe.locked}
                   onClick={() =>
                     runAction(`${recipe.name} requested`, async () => {
-                      const result = await api<{vision?: unknown}>(`/recipes/${recipe.id}/run`, {
+                      const subject = /бутылку/i.test(search) ? "bottle" : /яблоко/i.test(search) ? "apple" : "cup";
+                      const query = recipe.id === "camera_inspection_demo" ? `?label=${subject}` : "";
+                      const result = await api<{vision?: unknown}>(`/recipes/${recipe.id}/run${query}`, {
                         method: "POST"
                       });
                       if (result.vision) {
-                        setSearch("Найди чашку");
+                        setSearch(search || "Найди чашку");
                         setActiveTab("control");
                       }
                     })

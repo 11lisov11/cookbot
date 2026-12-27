@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     mega_transport: Literal[
         "fake", "fake_tcp", "serial", "bluetooth_rfcomm", "bridge", "bridge_sim"
     ] = Field(default="fake", alias="COOKBOT_MEGA_TRANSPORT")
-    camera: Literal["mock", "libcamera", "disabled", "usb", "sample"] = Field(
+    camera: Literal["mock", "libcamera", "disabled", "usb", "sample", "pc"] = Field(
         default="mock", alias="COOKBOT_CAMERA"
     )
     camera_device: str = Field(default="", alias="COOKBOT_CAMERA_DEVICE")

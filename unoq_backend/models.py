@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 
 def utc_now() -> datetime:
@@ -36,7 +36,8 @@ class SystemState(BaseModel):
     services: dict[str, str] = Field(default_factory=dict)
     axes: list[AxisState] = Field(default_factory=list)
     gripper: GripperState = Field(default_factory=GripperState)
-    limit_switches: dict[str, bool] = Field(default_factory=dict)
+    limit_switches: dict[str, bool | None] = Field(default_factory=dict)
+    estop_input: bool | None = None
     queue_depth: int = 0
     last_error: str | None = None
     updated_at: datetime = Field(default_factory=utc_now)
@@ -81,6 +82,7 @@ class GripperRequest(BaseModel):
 
 
 class CameraSnapshot(BaseModel):
+    _received: float | None = PrivateAttr(default=None)
     mode: Literal["mock", "libcamera", "usb", "sample"]
     frame_id: int = 0
     source: str = ""

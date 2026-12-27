@@ -133,6 +133,7 @@ class SharedCamera:
                         data_base64=encoded,
                         data_url="data:image/jpeg;base64," + encoded,
                     )
+                    frame._received = now
                     with self.lock:
                         self.latest, self.updated, self.error = frame, now, ""
                         self.lock.notify_all()

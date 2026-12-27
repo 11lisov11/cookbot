@@ -1,10 +1,12 @@
-"""Opt-in PC relay. Calls the local detector and strips the image before sending."""
+"""Opt-in PC relay. The local detections endpoint returns no images."""
 
 import argparse
 import json
+import math
 import os
 import time
-from datetime import datetime
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -26,46 +28,49 @@ def send(receiver, local, once=False):
     session = os.environ["COOKBOT_OBSERVATION_SESSION"]
     previous = 0
     while True:
-        challenge = exchange(remote + "/challenge", headers)
-        result = exchange(
-            local + "/ai/command", local_auth, {"command": "Найди чашку"}
-        )["vision"]
-        frame = result["frame"]
-        if not frame["session"]:
-            raise ValueError("USB or sample camera required")
-        if frame["frame_id"] > previous:
-            previous = frame["frame_id"]
-            objects = [
-                {
-                    k: item[k]
-                    for k in ("label", "center", "confidence", "estimate_mm")
-                    if k in item
+        try:
+            start = time.monotonic()
+            result = exchange(local.rstrip("/") + "/vision/detections", local_auth)
+            received = time.monotonic()
+            if result["frame_id"] > previous:
+                previous = result["frame_id"]
+                # Count the local HTTP overhead, not a second copy of inference.
+                overhead = max(
+                    0, math.ceil((received - start) * 1000) - result["processing_ms"]
+                )
+                packet = {
+                    key: result[key]
+                    for key in (
+                        "frame_id",
+                        "camera_session",
+                        "captured_ms",
+                        "test",
+                        "statuses",
+                        "calibration_id",
+                        "objects",
+                    )
                 }
-                for item in result["objects"]
-            ]
-            print(
-                exchange(
-                    remote,
-                    headers,
-                    dict(
-                        version=1,
-                        session=session,
-                        nonce=challenge["nonce"],
-                        frame_id=previous,
-                        captured_ms=int(
-                            datetime.fromisoformat(frame["created_at"]).timestamp()
-                            * 1000
-                        ),
-                        sent_ms=int(time.time() * 1000),
-                        calibration_id=result["calibration_id"],
-                        test=result["test"],
-                        objects=objects,
-                    ),
-                ),
-                flush=True,
-            )
-            if once:
-                return
+                # Bound the outbound trip to the challenge with its full RTT.
+                # A conservative extra return leg is preferable to a stale target.
+                nonce = exchange(remote + "/challenge", headers)["nonce"]
+                age = (
+                    result["age_ms"]
+                    + overhead
+                    + math.ceil((time.monotonic() - received) * 1000)
+                )
+                packet.update(
+                    version=2,
+                    session=session,
+                    age_ms=age,
+                    nonce=nonce,
+                )
+                print(exchange(remote, headers, packet), flush=True)
+                if once:
+                    return
+        except (OSError, ValueError, HTTPException) as exc:
+            if once or isinstance(exc, HTTPError) and exc.code in (401, 403, 404, 422):
+                raise
+            print(f"Observation unavailable: {exc}; waiting for next frame", flush=True)
         time.sleep(0.4)
 
 

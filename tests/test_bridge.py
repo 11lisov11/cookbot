@@ -13,6 +13,9 @@ from unoq_backend.transports import BridgeTransport, SimulatedRouter
 
 def test_bridge_sim_locked():
     with TestClient(create_app(Settings(mega_transport="bridge_sim"))) as c:
+        state = c.get("/state").json()
+        assert state["limit_switches"] == dict(A_MIN=None, B_MIN=None, C_MIN=None)
+        assert state["estop_input"] is None
         assert c.get("/state").json()["services"]["mega"] == "bridge_sim"
         assert (
             c.get("/product/readiness").json()["status"] == "no_hardware_product_ready"
@@ -60,7 +63,13 @@ def test_stm32_controller(tmp_path):
         ],
         check=True,
     )
-    subprocess.run([str(binary)], check=True, timeout=5)
+    slots = yaml.safe_load(Path("config/unoq_cnc.yaml").read_text())["slots"]
+    indexes = [
+        "XYZA".index(next(k for k, v in slots.items() if v["logical"] == axis))
+        for axis in ("A", "B", "C", "E0")
+    ]
+    assert indexes == [1, 0, 2, 3]
+    subprocess.run([str(binary), *map(str, indexes)], check=True, timeout=5)
 
 
 def test_official_bridge_client_over_loopback(monkeypatch):
