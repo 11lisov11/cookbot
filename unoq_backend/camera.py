@@ -25,6 +25,27 @@ def cv_modules():
         raise ValueError("install requirements-vision.txt") from exc
 
 
+def c270_device(sysfs=Path("/sys/class/video4linux")):
+    """Resolve the C270 capture node on every reopen, ignoring SoC codecs and metadata."""
+    devices = []
+    for node in sysfs.glob("video*"):
+        try:
+            if (node / "index").read_text().strip() != "0":
+                continue
+            for parent in (node / "device").resolve(strict=True).parents:
+                if (parent / "idVendor").is_file():
+                    if (parent / "idVendor").read_text().strip() == "046d" and (
+                        parent / "idProduct"
+                    ).read_text().strip() == "0825":
+                        devices.append("/dev/" + node.name)
+                    break
+        except OSError:
+            continue
+    if len(devices) != 1:
+        raise ValueError("c270_ambiguous" if devices else "c270_disconnected")
+    return devices[0]
+
+
 class SharedCamera:
     """Single reader drains UVC buffers. Consumers only see the last complete JPEG."""
 
@@ -35,7 +56,9 @@ class SharedCamera:
         self.thread = None
         self.latest = None
         self.error = ""
-        self.sequence = 0
+        # Keep frame IDs increasing across normal PC restarts with a live relay.
+        # Age and expiry still use the monotonic capture timestamp.
+        self.sequence = time.time_ns() // 1_000_000
 
     def close(self):
         self.stop.set()
@@ -56,6 +79,8 @@ class SharedCamera:
 
     def _open(self, cv):
         device = self.cfg.camera_device
+        if sys.platform.startswith("linux") and device == "c270":
+            device = c270_device()
         if sys.platform == "win32" and device.isdecimal():
             cap = cv.VideoCapture(int(device), cv.CAP_DSHOW)
         elif sys.platform.startswith("linux") and device.startswith(

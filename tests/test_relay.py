@@ -99,6 +99,7 @@ def test_receiver_expiry_and_replay(monkeypatch):
         c.headers.update({"X-CookBot-Token": "api", "X-Observation-Token": "relay"})
         assert c.get("/camera/snapshot").status_code == 400
         assert c.get("/camera/stream").status_code == 400
+        assert c.get("/vision/monitor").status_code == 400
         assert c.get("/vision/frame").json()["status"] == "waiting"
 
         def challenge():

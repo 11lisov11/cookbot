@@ -8,7 +8,29 @@ from fastapi.testclient import TestClient
 
 from unoq_backend.app import create_app
 from unoq_backend.config import Settings
+from unoq_backend.matrix import Icon, select_icon
+from unoq_backend.recipe_runtime import RecipeRuntime
 from unoq_backend.transports import BridgeTransport, SimulatedRouter
+
+
+def test_display_priorities():
+    recipe = RecipeRuntime()
+    def icon(online=True, camera=True, detection=(9, True)):
+        return select_icon(online, camera, detection, recipe.status, 10)
+
+    assert icon(False, False) == (Icon.WIFI, 0)
+    assert icon(camera=False) == (Icon.CAMERA, 0)
+    assert icon(detection=(8, True)) == (Icon.READY, 0)
+    assert icon(detection=(9, False)) == (Icon.SEARCH, 0)
+    assert icon() == (Icon.CUP, 0)
+    recipe.start("dry_run_pick_place_demo", 4)
+    recipe.step_started(3)
+    assert icon() == (Icon.RECIPE, 50)
+    recipe.pause()
+    assert icon() == (Icon.PAUSE, 0)
+    recipe.abort()
+    assert icon() == (Icon.CUP, 0)
+    assert select_icon(True, False, (9, True), recipe.status, 10) == (Icon.CAMERA, 0)
 
 
 def test_bridge_sim_locked():

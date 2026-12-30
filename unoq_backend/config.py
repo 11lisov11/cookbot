@@ -18,6 +18,10 @@ class Settings(BaseSettings):
         default="mock", alias="COOKBOT_CAMERA"
     )
     camera_device: str = Field(default="", alias="COOKBOT_CAMERA_DEVICE")
+    auto_a4: bool = Field(default=False, alias="COOKBOT_AUTO_A4")
+    cup_profile: Literal["off", "cylinder_95x82"] = Field(
+        default="off", alias="COOKBOT_CUP_PROFILE"
+    )
     camera_width: int = Field(
         default=1280, ge=160, le=4096, alias="COOKBOT_CAMERA_WIDTH"
     )

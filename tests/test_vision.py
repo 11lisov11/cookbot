@@ -39,13 +39,16 @@ def test_no_actuation_on_observations(tmp_path, monkeypatch):
     monkeypatch.setattr(ctrl.vision.detector, "detect", lambda _: items)
     with TestClient(app) as client:
         assert search(client).json()["vision"]["target"] == box
+        assert ctrl.vision.last_detection[1] is True
         items.append(dict(box, center=[400, 150], box=[370, 130, 60, 40]))
         result = search(client).json()["vision"]
         assert result["status"] == "multiple" and result["target"] is None
+        assert ctrl.vision.last_detection[1] is False
         items[1]["box"] = [175, 130, 60, 40]
         assert search(client).json()["vision"]["objects"] == []
         items.clear()
         assert search(client).json()["vision"]["status"] == "missing"
+        assert ctrl.vision.last_detection[1] is False
         items.append(dict(box, confidence=0.48))
         assert not search(client).json()["vision"]["target"]
         current.created_at -= timedelta(seconds=3)
@@ -92,6 +95,18 @@ def test_geometry_and_camera_change(tmp_path, monkeypatch):
         assert xy() is None
         assert save().json()["valid"]
         assert xy() == [300, 200]
+        monitor = client.get("/vision/monitor").json()
+        assert monitor["calibrated"]
+        assert monitor["objects"][0]["estimate_mm"] == [300, 200]
+        assert monitor["objects"][0]["status"] == "found"
+        assert client.get("/vision/detections").json()["objects"][0]["estimate_mm"] == [
+            300,
+            200,
+        ]
+        cup["confidence"] = 0.41
+        uncertain = client.get("/vision/monitor").json()["objects"][0]
+        assert uncertain["status"] == "uncertain" and "estimate_mm" not in uncertain
+        cup["confidence"] = 0.9
         cup["center"] = [25, 100]
         assert xy() is None
         cup["center"] = [200, 150]
@@ -101,6 +116,7 @@ def test_geometry_and_camera_change(tmp_path, monkeypatch):
         assert xy() is None
         current.session = "reconnected"
         assert xy() is None and save().status_code == 400
+        assert ctrl.vision.detector.table_pixels is None
         assert cfg.table_path.exists()
         assert client.delete("/vision/table").is_success
         assert not cfg.table_path.exists()
@@ -237,3 +253,86 @@ def test_base_mode_without_vision(client):
     with TestClient(create_app(Settings(camera="disabled"))) as disabled:
         assert search(disabled).json()["detail"] == "camera_disabled"
         assert disabled.get("/camera/stream").status_code == 400
+
+
+def test_c270_hotplug_and_metadata(tmp_path):
+    from unoq_backend.camera import c270_device
+
+    def node(number, index, vendor, product):
+        dev = tmp_path / f"video{number}"
+        (dev / "device").mkdir(parents=True)
+        (dev / "index").write_text(str(index))
+        (dev / "idVendor").write_text(vendor)
+        (dev / "idProduct").write_text(product)
+
+    node(0, 0, "abcd", "0000")
+    node(3, 1, "046d", "0825")
+    with pytest.raises(ValueError, match="disconnected"):
+        c270_device(tmp_path)
+    node(2, 0, "046d", "0825")
+    assert c270_device(tmp_path) == "/dev/video2"
+    node(4, 0, "046d", "0825")
+    with pytest.raises(ValueError, match="ambiguous"):
+        c270_device(tmp_path)
+
+
+def test_table_crop_and_mirror_coordinates(tmp_path, monkeypatch):
+    pytest.importorskip("cv2")
+    import numpy as np
+    from unoq_backend.vision import Detector
+
+    detector = Detector(tmp_path / "test")
+    detector.table_pixels = [[100, 100], [600, 100], [600, 400], [100, 400]]
+    image = np.zeros((500, 700, 3), np.uint8)
+    # 4% horizontal and 12% vertical margins: crop starts at (80,64).
+    for x in (140, 350, 560):
+        for y in (140, 250, 360):
+            views = iter([x - 80, 540 - (x - 80)])
+
+            def infer(crop):
+                assert crop.shape == (372, 540, 3)
+                return [
+                    dict(
+                        label="cup",
+                        confidence=0.8,
+                        box=[next(views) - 35, y - 64 - 35, 70, 70],
+                    )
+                ]
+
+            monkeypatch.setattr(detector, "_infer", infer)
+            items = []
+            detector._check_table(image, items)
+            assert len(items) == 1
+            assert items[0]["box"] == [x - 35, y - 35, 70, 70]
+            assert items[0]["center"] == [x, y]
+
+
+def test_table_fallback_requires_evidence_and_rejects_ambiguity(tmp_path, monkeypatch):
+    cv = pytest.importorskip("cv2")
+    import numpy as np
+    from unoq_backend.vision import Detector
+
+    detector = Detector(tmp_path / "test")
+    detector.table_pixels = [[0, 0], [599, 0], [599, 399], [0, 399]]
+    image = np.zeros((400, 600, 3), np.uint8)
+    cup = dict(label="cup", confidence=0.78, box=[80, 80, 140, 140], center=[150, 150])
+
+    def run(views, items=None):
+        detections = iter(views)
+        monkeypatch.setattr(detector, "_infer", lambda crop: next(detections))
+        found = [] if items is None else items
+        detector._check_table(image, found)
+        return found
+
+    assert not run([[cup.copy()], []])
+    cv.ellipse(image, (150, 150), (55, 50), 0, 0, 360, (230, 230, 230), 3)
+    assert not run([[], []])
+    assert not run([[dict(cup, confidence=0.54)], []])
+    assert not run([[dict(cup, box=[0, 80, 140, 140])], []])
+    assert len(run([[cup.copy()], []], [dict(cup, confidence=0.43)])) == 1
+    assert len(run([[cup.copy()], [cup.copy()]])) == 2
+    assert len(run([], [cup.copy(), dict(cup, confidence=0.44)])) == 2
+    assert (
+        len(run([[cup.copy()], []], [dict(cup, center=[450, 150], confidence=0.49)]))
+        == 2
+    )

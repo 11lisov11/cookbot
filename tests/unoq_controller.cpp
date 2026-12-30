@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <vector>
 #include "../unoq_firmware/cookbot_unoq/signals.h"
+#include "../unoq_firmware/cookbot_unoq/display.h"
 
 struct Recorder {
   Inputs inputs{{Reading::Clear, Reading::Clear, Reading::Clear}, Reading::Clear};
@@ -76,6 +77,26 @@ static int plateau(int period, unsigned start, bool delay) {
 }
 
 int main(int argc, char **argv) {
+  CookDisplay d;
+  assert(d.select(500,Controller::OK,false)==d.BOOT);
+  assert(d.select(2000,Controller::OK,false)==d.LOST);
+  assert(!d.receive(d.ARM,0,2000));
+  assert(!d.receive(-1,0,2000));
+  assert(!d.receive(d.RECIPE,101,2000));
+  assert(d.receive(d.CUP,0,2000));
+  assert(d.select(2100,Controller::OK,false)==d.CUP);
+  assert(d.select(2100,Controller::OK,true)==d.ARM);
+  assert(d.select(2100,Controller::ESTOP,true)==d.STOPPED);
+  assert(d.select(2100,Controller::LIMIT,false)==d.FAULT);
+  assert(d.select(3000,Controller::OK,false)==d.SEARCH);
+  assert(d.select(4500,Controller::OK,false)==d.LOST);
+  assert(d.light(d.BOOT,0)==d.AMBER);
+  for (auto mode : {d.WIFI,d.CAMERA,d.LOST,d.FAULT,d.STOPPED}) {
+    assert(d.light(mode,0)==d.RED && d.light(mode,500)==d.DARK);
+    assert(d.light(mode,1000)==d.RED);
+  }
+  for (auto mode : {d.READY,d.SEARCH,d.CUP,d.RECIPE,d.PAUSE,d.ARM})
+    assert(d.light(mode,0)==d.GREEN && d.light(mode,500)==d.GREEN);
   Routing routing{true,{1,0,2,3}};
   if (argc==5) for (int i=0; i<4; ++i) routing.slot[i] = argv[i+1][0]-'0';
   checkSignals(routing);

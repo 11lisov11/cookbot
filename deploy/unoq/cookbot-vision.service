@@ -1,0 +1,24 @@
+[Unit]
+Description=CookBot on UNO Q (local UVC camera, motion locked)
+
+[Service]
+WorkingDirectory=%h/cookbot
+Environment=COOKBOT_MODE=simulator
+Environment=COOKBOT_MEGA_TRANSPORT=bridge_sim
+Environment=COOKBOT_HARDWARE_CONFIGURED=false
+Environment=COOKBOT_CAMERA=usb
+Environment=COOKBOT_CAMERA_DEVICE=c270
+Environment=COOKBOT_AUTO_A4=true
+Environment=COOKBOT_AI=mock
+Environment=COOKBOT_BIND=127.0.0.1
+Environment=COOKBOT_PORT=8769
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=2
+ExecStart=%h/cookbot/.venv/bin/python -m uvicorn unoq_backend.app:app --host 127.0.0.1 --port 8769 --no-access-log
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

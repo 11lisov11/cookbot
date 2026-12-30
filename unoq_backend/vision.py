@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pydantic import BaseModel, ConfigDict, Field
 
 from .camera import cv_modules
+from .a4 import A4Tracker, decode
+from .cup import cup_base
 
 LABELS = {39: "bottle", 41: "cup", 47: "apple"}
 NAMES = {"чашку": "cup", "бутылку": "bottle", "яблоко": "apple"}
@@ -28,6 +30,8 @@ class Detector:
     def __init__(self, path):
         self.path = path
         self.net = None
+        self.table_pixels = None
+        self.a4_crop = False
 
     def detect(self, frame):
         cv, np = cv_modules()
@@ -39,15 +43,122 @@ class Detector:
                 self.net.setPreferableTarget(cv.dnn.DNN_TARGET_CPU)
             raw = np.frombuffer(base64.b64decode(frame.data_base64), np.uint8)
             image = cv.imdecode(raw, cv.IMREAD_COLOR)
-            h, w = image.shape[:2]
-            scale = 416 / max(h, w)
-            rw, rh = min(416, round(w * scale)), min(416, round(h * scale))
-            padded = np.full((416, 416, 3), 114, np.uint8)
-            padded[:rh, :rw] = cv.resize(image, (rw, rh))
-            self.net.setInput(cv.dnn.blobFromImage(padded))
-            out = self.net.forward()[0]
+            if self.a4_crop and self.table_pixels is not None:
+                return self._sheet_view(image)
+            items = self._infer(image)
+            if self.table_pixels is not None:
+                self._check_table(image, items)
+            return items
         except (cv.error, AttributeError) as exc:
             raise ValueError("detector_failed") from exc
+
+    def _sheet_view(self, image):
+        cv, np = cv_modules()
+        polygon = np.asarray(self.table_pixels)
+        x, y = map(int, np.floor(polygon.min(axis=0)))
+        right, bottom = map(int, np.ceil(polygon.max(axis=0)))
+        # Preserve the apparent height of upright objects near the sheet edges.
+        found = self._infer(image[:, x:right])
+        for obj in found:
+            u, v, w, h = obj["box"]
+            if min(u, right - x - u - w) <= 0:
+                return self._infer(image)
+            obj.update(box=[x + u, v, w, h], center=[x + u + w / 2, v + h / 2])
+        if found and (
+            len(found) != 1
+            or found[0]["confidence"] >= 0.55
+            or found[0]["label"] != "cup"
+        ):
+            return found
+        # At most one extra inference, using a tighter, mirrored view.
+        alternate = self._infer(cv.flip(image[y:bottom, x:right], 1))
+        for obj in alternate:
+            u, v, w, h = obj["box"]
+            if min(u, v, right - x - u - w, bottom - y - v - h) <= 0:
+                return found
+            left = right - u - w
+            obj.update(box=[left, y + v, w, h], center=[left + w / 2, y + v + h / 2])
+        if not found:
+            return alternate
+        if len(alternate) == 1 and alternate[0]["label"] == "cup":
+            obj = alternate[0]
+            if (
+                obj["confidence"] >= 0.55
+                and same_cup(found[0], obj)
+                and has_rim(image, obj["box"])
+            ):
+                return alternate
+        return found
+
+    def _check_table(self, image, items):
+        cv, np = cv_modules()
+        cups = [obj for obj in items if obj["label"] == "cup"]
+        if len(cups) > 1 or (cups and cups[0]["confidence"] >= 0.55):
+            return
+        # A second scale gives the rim more pixels in the 416 px network input.
+        h, w = image.shape[:2]
+        polygon = np.asarray(self.table_pixels)
+        # Leave extra vertical room for the apparent height of an upright cup.
+        margin = [0.04, 0.12] * np.ptp(polygon, axis=0)
+        x, y = np.maximum(0, np.floor(polygon.min(axis=0) - margin)).astype(int)
+        right, bottom = np.minimum(
+            [w, h], np.ceil(polygon.max(axis=0) + margin)
+        ).astype(int)
+        x, y = int(x), int(y)
+        crop = image[y:bottom, x:right]
+        views = []
+        for mirror in (False, True):
+            candidates = self._infer(cv.flip(crop, 1) if mirror else crop)
+            recovered = []
+            for candidate in candidates:
+                if candidate["label"] != "cup":
+                    continue
+                u, v, a, b = candidate["box"]
+                if mirror:
+                    u = crop.shape[1] - u - a
+                if min(u, v, crop.shape[1] - u - a, crop.shape[0] - v - b) <= 0:
+                    continue
+                center = [x + u + a / 2, y + v + b / 2]
+                if not inside(self.table_pixels, center):
+                    continue
+                candidate.update(box=[x + u, y + v, a, b], center=center)
+                recovered.append(candidate)
+            if len(recovered) > 1:
+                items[:] = [obj for obj in items if obj["label"] != "cup"] + recovered
+                return
+            views.extend(recovered)
+        if not views:
+            return
+        candidate = max(views, key=lambda obj: obj["confidence"])
+        if candidate["confidence"] < 0.55:
+            return
+        if any(not same_cup(candidate, other) for other in cups + views):
+            items.extend(views)
+            return
+        # A partial rim in shadow requires strong agreement in both orientations.
+        consensus = len(views) == 2 and min(v["confidence"] for v in views) >= 0.6
+        if not consensus and not has_rim(image, candidate["box"]):
+            return
+        if cups:
+            u, v, a, b = cups[0]["box"]
+            if min(u, v, w - u - a, h - v - b) <= 0:
+                return
+            items.remove(cups[0])
+        if consensus:
+            candidate["center"] = [
+                sum(pair) / 2 for pair in zip(*(v["center"] for v in views))
+            ]
+        items.append(candidate)
+
+    def _infer(self, image):
+        cv, np = cv_modules()
+        h, w = image.shape[:2]
+        scale = 416 / max(h, w)
+        rw, rh = min(416, round(w * scale)), min(416, round(h * scale))
+        padded = np.full((416, 416, 3), 114, np.uint8)
+        padded[:rh, :rw] = cv.resize(image, (rw, rh))
+        self.net.setInput(cv.dnn.blobFromImage(padded))
+        out = self.net.forward()[0]
         # YOLOX exports offsets on three stride grids, BGR input in [0,255].
         boxes = []
         offset = 0
@@ -87,6 +198,42 @@ class Detector:
                     )
                 )
         return result
+
+
+def same_cup(first, second):
+    return all(
+        abs(u - v) < 0.20 * min(a, b)
+        for u, v, a, b in zip(
+            first["center"], second["center"], first["box"][2:], second["box"][2:]
+        )
+    )
+
+
+def has_rim(image, box):
+    """Require an edge-supported ellipse, not just a bright region or a shadow."""
+    cv, np = cv_modules()
+    x, y, w, h = box
+    gray = cv.cvtColor(image[y : y + h, x : x + w], cv.COLOR_BGR2GRAY)
+    edges = cv.Canny(cv.GaussianBlur(gray, (5, 5), 1.2), 16, 36)
+    contours, _ = cv.findContours(edges, cv.RETR_LIST, cv.CHAIN_APPROX_NONE)
+    support = cv.dilate(edges, cv.getStructuringElement(cv.MORPH_ELLIPSE, (13, 13)))
+    size = min(w, h)
+    for contour in contours:
+        if len(contour) < max(12, size):
+            continue
+        (u, v), (a, b), angle = cv.fitEllipse(contour)
+        if not (size * 0.44 < a <= b <= size * 1.1 and a >= b * 0.64):
+            continue
+        if not (0.25 * w < u < 0.75 * w and 0.18 * h < v < 0.82 * h):
+            continue
+        rim = cv.ellipse2Poly(
+            (round(u), round(v)), (round(a / 2), round(b / 2)), round(angle), 0, 360, 5
+        )
+        valid = (rim[:, 0] >= 0) & (rim[:, 0] < w) & (rim[:, 1] >= 0) & (rim[:, 1] < h)
+        pts = rim[valid]
+        if np.count_nonzero(support[pts[:, 1], pts[:, 0]]) >= 0.78 * len(rim):
+            return True
+    return False
 
 
 class TablePoints(BaseModel):
@@ -191,6 +338,8 @@ class Vision:
         self.camera = camera
         self.cfg = cfg
         self.detector = Detector(Path("data/yolox_nano.onnx"))
+        self.last_detection = None
+        self.auto = A4Tracker() if cfg.auto_a4 and cfg.camera == "usb" else None
         self.lock = threading.Lock()
         self.table = None
         if cfg.table_path.is_file():
@@ -218,6 +367,11 @@ class Vision:
         with self.lock:
             self.table = None
             if points is None:
+                self.auto = (
+                    A4Tracker()
+                    if self.cfg.auto_a4 and self.cfg.camera == "usb"
+                    else None
+                )
                 self.cfg.table_path.unlink(missing_ok=True)
                 return {"valid": False}
             if self.cfg.camera not in ("usb", "sample") or not self.matches(
@@ -231,6 +385,7 @@ class Vision:
             tmp.write_text(json.dumps(table), encoding="utf-8")
             tmp.replace(path)
             self.table = table
+            self.auto = None
             return table
 
     def detections(self):
@@ -238,35 +393,64 @@ class Vision:
             raise ValueError("local_camera_required")
         return self.observe(all_classes=True)
 
-    def observe(self, label=None, *, all_classes=False):
+    def observe(self, label=None, *, all_classes=False, monitor=False):
         with self.lock:
             frame = self.frame()
             start = time.monotonic()
+            if (
+                frame.mode == "usb"
+                and (label or all_classes or monitor)
+                and (not self.last_detection or start - self.last_detection[0] >= 1.5)
+            ):
+                self.last_detection = (start, False)
             test = frame.mode in ("mock", "sample")
+            table = self.table
+            if table and table["valid"] and not self.matches(frame, table):
+                table["valid"] = False
+            if self.auto:
+                table = self.auto.update(
+                    frame, lambda **kw: fit_table(TablePoints(**kw))
+                )
+            calibrated = bool(table and table["valid"])
+            self.detector.table_pixels = table["pixels"] if calibrated else None
+            self.detector.a4_crop = self.auto is not None
             items = (
                 self.detector.detect(frame)
-                if (label or all_classes) and frame.mode != "mock"
+                if (label or all_classes or monitor) and frame.mode != "mock"
                 else []
             )
             if frame.session and self.frame().session != frame.session:
                 self.table = None
                 raise ValueError("camera_changed")
-            table = self.table
-            if table and table["valid"] and not self.matches(frame, table):
-                table["valid"] = False
-            calibrated = bool(table and table["valid"])
             matches = [
                 i.copy()
                 for i in items
-                if (all_classes or i["label"] == label)
+                if (all_classes or monitor or i["label"] == label)
                 and visible(i, items, frame.width, frame.height)
             ]
             if calibrated:
                 for item in matches:
+                    if sum(other["label"] == item["label"] for other in items) != 1:
+                        continue
                     if inside(table["pixels"], item["center"]):
                         xy = project(table["matrix"], item["center"])
                         if inside(table["mm"], xy):
                             item["estimate_mm"] = [round(v, 1) for v in xy]
+                            if (
+                                self.auto
+                                and self.cfg.cup_profile == "cylinder_95x82"
+                                and item["label"] == "cup"
+                                and not all_classes
+                            ):
+                                base = cup_base(
+                                    decode(frame),
+                                    table["matrix"],
+                                    self.auto.status["size_mm"],
+                                    item["box"],
+                                    (95, 82, 82),
+                                )
+                                if base:
+                                    item.update(base)
 
             def classify(name):
                 count = sum(i["label"] == name for i in items)
@@ -283,6 +467,31 @@ class Vision:
             if not 0 <= age < MAX_AGE:
                 raise ValueError("camera_stale")
             calibration_id = table["id"] if calibrated else None
+            if frame.mode == "usb" and (label or all_classes or monitor):
+                self.last_detection = (
+                    time.monotonic() - age / 1000,
+                    classify("cup") == "found",
+                )
+            if monitor:
+                # Keep rejected boxes local. Do not expose coordinates for non-targets.
+                confirmed = {
+                    item["label"]: item
+                    for item in matches
+                    if classify(item["label"]) == "found"
+                }
+                return dict(
+                    a4=self.auto.status if self.auto else None,
+                    frame=frame.model_dump(mode="json", exclude={"data_base64"}),
+                    calibrated=calibrated,
+                    age_ms=age,
+                    objects=[
+                        dict(
+                            confirmed.get(obj["label"], obj),
+                            status=classify(obj["label"]),
+                        )
+                        for obj in items
+                    ],
+                )
             if all_classes:
                 statuses = {name: classify(name) for name in LABELS.values()}
                 return dict(
@@ -312,6 +521,7 @@ class Vision:
                 else classify(label)
             )
             return dict(
+                a4=self.auto.status if self.auto else None,
                 frame=frame.model_dump(mode="json", exclude={"data_base64"}),
                 status=status,
                 label=label,

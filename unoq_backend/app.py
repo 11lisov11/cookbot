@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .ai import MockAIClient, OpenAICompatibleClient
 from .camera import LibcameraStillCamera, MockCamera, SharedCamera
+from .matrix import MatrixPublisher
 from .vision import TablePoints, Vision, search_label
 from .observations import Inbox, Observation
 from .config import Settings, get_settings
@@ -1126,9 +1127,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        display = None
+        if resolved_settings.mega_transport == "bridge":
+            display = MatrixPublisher(controller)
+            display.start()
         try:
             yield
         finally:
+            if display:
+                display.done.set()
+                await asyncio.to_thread(display.join, 3)
             if isinstance(controller.camera, SharedCamera):
                 await asyncio.to_thread(controller.camera.close)
             await asyncio.to_thread(controller.transport.close)
@@ -1212,6 +1220,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if resolved_settings.camera == "pc":
             raise HTTPException(400, "pc_results_only")
         return _safe(controller.vision.detections)
+
+    @app.get("/vision/monitor")
+    def monitor():
+        if resolved_settings.camera not in ("usb", "sample"):
+            raise HTTPException(400, "local_camera_required")
+        return _safe(lambda: controller.vision.observe(monitor=True))
 
     @app.post("/vision/table")
     def table(points: TablePoints):

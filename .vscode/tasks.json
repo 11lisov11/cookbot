@@ -2,6 +2,34 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "CookBot: UNO Q Wi-Fi camera",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": ["scripts/unoq_wifi.py", "monitor"],
+      "problemMatcher": []
+    },
+    {
+      "label": "CookBot: UNO Q Wi-Fi status",
+      "type": "process",
+      "command": "python",
+      "args": ["scripts/unoq_wifi.py", "status"],
+      "problemMatcher": []
+    },
+    {
+      "label": "CookBot: UNO Q STM32 build and stage (no flash)",
+      "type": "process",
+      "command": "python",
+      "args": ["scripts/unoq_wifi.py", "stage"],
+      "problemMatcher": []
+    },
+    {
+      "label": "CookBot: UNO Q STM32 flash locked firmware via Wi-Fi",
+      "type": "process",
+      "command": "python",
+      "args": ["scripts/unoq_wifi.py", "flash", "${input:unoqBare}"],
+      "problemMatcher": []
+    },
+    {
       "label": "CookBot: PlatformIO Mega build",
       "type": "shell",
       "command": "python -m platformio run -e cookbot_mega2560",
@@ -72,6 +100,13 @@
     }
   ],
   "inputs": [
+    {
+      "id": "unoqBare",
+      "type": "pickString",
+      "description": "Replace STM32 firmware? Shield removed and motor supply isolated?",
+      "options": ["cancel", "--confirm-bare-board"],
+      "default": "cancel"
+    },
     {
       "id": "megaPort",
       "type": "promptString",
