@@ -93,6 +93,7 @@ REQUIRED_PRODUCT_DOCS = [
     Path("docs/vendor_axis4ui_reverse_engineering.md"),
     Path("docs/coordinate_motion_calibration.md"),
     Path("docs/speed_tuning.md"),
+    Path("docs/startup_strategy.md"),
     Path("docs/release_bundle.md"),
     Path("docs/safety.md"),
     Path("docs/no_hardware_testing.md"),
@@ -1315,14 +1316,16 @@ async def _safe_async(fn):
 def _requires_api_token(path: str) -> bool:
     public_paths = {
         "/",
+        "/pitch",
         "/health",
         "/settings",
         "/manifest.webmanifest",
         "/icon.svg",
+        "/cookbot-kitchen-hero.png",
         "/sw.js",
         "/favicon.ico",
     }
-    public_prefixes = ("/assets/", "/docs", "/openapi.json", "/redoc")
+    public_prefixes = ("/assets/", "/pitch/", "/docs", "/openapi.json", "/redoc")
     if path in public_paths or any(path.startswith(prefix) for prefix in public_prefixes):
         return False
     return True

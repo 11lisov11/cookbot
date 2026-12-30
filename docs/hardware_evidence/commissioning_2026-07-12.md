@@ -90,3 +90,11 @@ disable path, and fan cooldown are verified. The robot is not ready for full
 travel or unattended motion: B homing is unresolved, C positioning fails,
 E0 has no feedback, MAX limits and hardware ESTOP are absent, and A4988 Vref,
 Rsense, and microstep jumper states are not recorded.
+
+## Later Evidence Update (2026-08-17)
+
+This report preserves its original 2026-07-12 scope. The user later visually
+confirmed that the active X/B, Y/A, Z/C, and E0/slider A4988 drivers each have
+all three MS1/MS2/MS3 jumper caps fitted. Their physical microstep mode is
+therefore `1/16`; see `config/motion_calibration.yaml`. Vref and Rsense remain
+unmeasured.

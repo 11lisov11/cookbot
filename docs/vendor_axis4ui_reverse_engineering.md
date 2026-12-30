@@ -108,8 +108,10 @@ that is about `0.535 output RPM`. This arithmetic explains the visibly slow
 motion. However, previous tests also lost effective travel when the period was
 reduced to `3000 us`, so raising STEP frequency alone is not a valid fix.
 
-The unresolved fault domain is the physical driver and transmission: actual
-MS1/MS2/MS3 state, A4988 Vref/Rsense current limit, winding pairs, supply
-voltage at the driver during motion, driver cooling, coupler/gearbox slip, and
-mechanical preload. A 5 A power-supply rating does not set 5 A motor current;
-the A4988 current limit is set by Vref and Rsense.
+The unresolved fault domain is the physical driver and transmission: A4988
+Vref/Rsense current limit, winding pairs, supply voltage at the driver during
+motion, driver cooling, coupler/gearbox slip, and mechanical preload. User
+inspection on 2026-08-17 confirmed all three MS1/MS2/MS3 caps fitted below the
+active drivers, so their A4988 microstep mode is `1/16`. A 5 A power-supply
+rating does not set 5 A motor current; the A4988 current limit is set by Vref
+and Rsense.

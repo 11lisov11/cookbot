@@ -34,7 +34,7 @@ def test_schema_endpoint_exposes_core_contracts(client):
     assert "get_motion_profile" in body["MegaProtocolCommands"]
 
 
-def test_hardware_protocol_and_automation_docs_exist():
+def test_product_frontend_hardware_protocol_and_automation_docs_exist():
     assert Path("docs/mega_protocol.md").exists()
     assert Path("docs/hardware_automation.md").exists()
     assert Path("docs/commissioning_runbook.md").exists()
@@ -50,8 +50,18 @@ def test_hardware_protocol_and_automation_docs_exist():
     assert Path("scripts/mega_ramps14_jog.ps1").exists()
     assert Path("scripts/mega_ramps14_jog.sh").exists()
     assert Path("docs/speed_tuning.md").exists()
+    assert Path("docs/startup_strategy.md").exists()
     assert Path("scripts/build_release.ps1").exists()
     assert Path("scripts/validate_release.ps1").exists()
+
+    pitch_page = Path("web/src/PitchPage.tsx").read_text(encoding="utf-8")
+    pitch_styles = Path("web/src/pitch.css").read_text(encoding="utf-8")
+    vite_config = Path("web/vite.config.ts").read_text(encoding="utf-8")
+    assert 'id="economics"' in pitch_page
+    assert 'aria-label="Параметры экономического сценария"' in pitch_page
+    assert 'title="Распечатать презентацию"' in pitch_page
+    assert "@media print" in pitch_styles
+    assert 'pitch: "pitch/index.html"' in vite_config
 
 
 def test_windows_acceptance_script_checks_native_exit_codes():

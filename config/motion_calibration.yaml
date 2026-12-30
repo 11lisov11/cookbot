@@ -24,7 +24,10 @@ axes:
     gearbox_ratio_confidence: inferred_from_FLE_42_010_marking
     motor_model: null
     motor_full_steps_per_revolution: null
-    microsteps: null
+    microsteps: 16
+    microstep_jumper_state: ms1_ms2_ms3_fitted
+    microstep_jumper_verified: true
+    microstep_evidence: "User visually confirmed all three MS1/MS2/MS3 jumper caps fitted beneath the active RAMPS driver."
     measured_vref_v: null
     rsense_ohm: null
     steps_per_degree: null
@@ -36,7 +39,10 @@ axes:
     gearbox_ratio_confidence: inferred_from_FLE_42_010_marking
     motor_model: null
     motor_full_steps_per_revolution: null
-    microsteps: null
+    microsteps: 16
+    microstep_jumper_state: ms1_ms2_ms3_fitted
+    microstep_jumper_verified: true
+    microstep_evidence: "User visually confirmed all three MS1/MS2/MS3 jumper caps fitted beneath the active RAMPS driver."
     measured_vref_v: null
     rsense_ohm: null
     steps_per_degree: null
@@ -46,7 +52,10 @@ axes:
     gearbox_ratio_confidence: inferred_from_FLE_42_010_marking
     motor_model: null
     motor_full_steps_per_revolution: null
-    microsteps: null
+    microsteps: 16
+    microstep_jumper_state: ms1_ms2_ms3_fitted
+    microstep_jumper_verified: true
+    microstep_evidence: "User visually confirmed all three MS1/MS2/MS3 jumper caps fitted beneath the active RAMPS driver."
     measured_vref_v: null
     rsense_ohm: null
     steps_per_degree: null
@@ -56,7 +65,10 @@ axes:
     gearbox_ratio_confidence: user_reported_no_external_gearbox
     motor_model: null
     motor_full_steps_per_revolution: null
-    microsteps: null
+    microsteps: 16
+    microstep_jumper_state: ms1_ms2_ms3_fitted
+    microstep_jumper_verified: true
+    microstep_evidence: "User visually confirmed all three MS1/MS2/MS3 jumper caps fitted beneath the active RAMPS driver."
     measured_vref_v: null
     rsense_ohm: null
     travel_per_output_revolution_mm: null
@@ -66,7 +78,6 @@ axes:
 real_motion_gate:
   unlocked: false
   required:
-    - verified microstep jumper state for every driver
     - measured Vref and identified Rsense for every A4988
     - motor datasheet and winding current for every installed motor
     - measured steps per degree or millimeter

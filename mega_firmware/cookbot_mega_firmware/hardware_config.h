@@ -13,17 +13,86 @@
 #define COOKBOT_BENCH_OUTPUTS_ENABLED 0
 #endif
 
-// Temporary commissioning mode for RAMPS 1.4-style Mega shields. It is not a
-// production motion controller: it only permits tiny manual jog pulses and must
-// stay off in normal builds.
+// Temporary commissioning mode for RAMPS 1.4/1.6-compatible Mega shields. It
+// is not a production motion controller: it only permits tiny manual jog
+// pulses and must stay off in normal builds.
 #ifndef COOKBOT_RAMPS14_COMMISSIONING
 #define COOKBOT_RAMPS14_COMMISSIONING 0
 #endif
+
+// Canonical pin assignment for the physically observed RAMPS 1.4/1.6-compatible
+// shield used during CookBot commissioning. These are the stock Mega/RAMPS
+// channels, with the vendor labels mapped as B=X, A=Y, C=Z, and slider=E0.
+// They are not a generic robot pin map and must not be reused for a different
+// shield.
+//
+// Keep every RAMPS-specific command and diagnostic on these constants. Having
+// this table in one place prevents a move command, a limit read, and a manual
+// jog command from silently using different pins for the same axis.
+#define COOKBOT_RAMPS14_AXIS_B_STEP_PIN 54
+#define COOKBOT_RAMPS14_AXIS_B_DIR_PIN 55
+#define COOKBOT_RAMPS14_AXIS_B_ENABLE_PIN 38
+
+#define COOKBOT_RAMPS14_AXIS_A_STEP_PIN 60
+#define COOKBOT_RAMPS14_AXIS_A_DIR_PIN 61
+#define COOKBOT_RAMPS14_AXIS_A_ENABLE_PIN 56
+
+#define COOKBOT_RAMPS14_AXIS_C_STEP_PIN 46
+#define COOKBOT_RAMPS14_AXIS_C_DIR_PIN 48
+#define COOKBOT_RAMPS14_AXIS_C_ENABLE_PIN 62
+
+#define COOKBOT_RAMPS14_AXIS_E0_STEP_PIN 26
+#define COOKBOT_RAMPS14_AXIS_E0_DIR_PIN 28
+#define COOKBOT_RAMPS14_AXIS_E0_ENABLE_PIN 24
+
+#define COOKBOT_RAMPS14_AXIS_E1_STEP_PIN 36
+#define COOKBOT_RAMPS14_AXIS_E1_DIR_PIN 34
+#define COOKBOT_RAMPS14_AXIS_E1_ENABLE_PIN 30
+
+#define COOKBOT_RAMPS14_LIMIT_B_MIN_PIN 3
+#define COOKBOT_RAMPS14_LIMIT_A_MIN_PIN 14
+#define COOKBOT_RAMPS14_LIMIT_C_MIN_PIN 18
+
+#define COOKBOT_RAMPS14_OUTPUT_D8_PIN 8
+#define COOKBOT_RAMPS14_OUTPUT_D9_PIN 9
+#define COOKBOT_RAMPS14_OUTPUT_D10_PIN 10
 
 // In RAMPS 1.4 commissioning mode the D9 cooling fan is turned on before any
 // supervised motor movement and remains on after the last step for this long.
 #ifndef COOKBOT_RAMPS14_MOTION_FAN_COOLDOWN_MS
 #define COOKBOT_RAMPS14_MOTION_FAN_COOLDOWN_MS 120000UL
+#endif
+
+// Default timing for deliberate high-rate manual movement. A4988 timing is
+// expressed as the delay after each STEP pulse, so 250 us is approximately
+// 4 kHz with the configured 3-8 us pulse width. Limit seeking has separate
+// timing and does not inherit these values.
+#ifndef COOKBOT_RAMPS14_PERFORMANCE_START_DELAY_US
+#define COOKBOT_RAMPS14_PERFORMANCE_START_DELAY_US 1850UL
+#endif
+
+#ifndef COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US
+#define COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US 250UL
+#endif
+
+#ifndef COOKBOT_RAMPS14_PERFORMANCE_ACCEL_STEPS
+#define COOKBOT_RAMPS14_PERFORMANCE_ACCEL_STEPS 50L
+#endif
+
+#ifndef COOKBOT_RAMPS14_PERFORMANCE_DECEL_STEPS
+#define COOKBOT_RAMPS14_PERFORMANCE_DECEL_STEPS 50L
+#endif
+
+#ifndef COOKBOT_RAMPS14_SLIDER_PERFORMANCE_START_DELAY_US
+#define COOKBOT_RAMPS14_SLIDER_PERFORMANCE_START_DELAY_US 3000UL
+#endif
+
+#ifndef COOKBOT_RAMPS14_SLIDER_PERFORMANCE_ACCEL_STEPS
+#define COOKBOT_RAMPS14_SLIDER_PERFORMANCE_ACCEL_STEPS 100L
+#endif
+
+#ifndef COOKBOT_RAMPS14_SLIDER_PERFORMANCE_DECEL_STEPS
+#define COOKBOT_RAMPS14_SLIDER_PERFORMANCE_DECEL_STEPS 100L
 #endif
 
 // Optional Bluetooth Classic SPP module connected to a dedicated Mega hardware

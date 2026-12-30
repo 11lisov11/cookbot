@@ -94,7 +94,7 @@ updated separately after supervised measurements.
 
 ## Data still needed now
 
-- Photograph of the three RAMPS microstep jumpers below each A4988.
+- Archival close photograph of the three RAMPS microstep jumpers below each A4988. User inspection on 2026-08-17 confirmed all three caps fitted on the active X/Y/Z/E0 drivers, therefore `microsteps: 16` is recorded in `config/motion_calibration.yaml`.
 - Close photograph of each A4988 Rsense resistor marking.
 - Vref measurement for A, B, C, and E with the exact installed motor noted.
 - Exact placement of `17HS3401S` and `42INPR40-A-24DN` after the motor swap.

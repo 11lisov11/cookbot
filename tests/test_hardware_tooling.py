@@ -11,6 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts" / "hardware_tooling.py"
 FIRMWARE = ROOT / "mega_firmware" / "cookbot_mega_firmware" / "cookbot_mega_firmware.ino"
+HARDWARE_CONFIG = ROOT / "mega_firmware" / "cookbot_mega_firmware" / "hardware_config.h"
 
 
 def run_tool(*args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -26,15 +27,26 @@ def run_tool(*args: str, env: dict[str, str] | None = None) -> subprocess.Comple
     )
 
 
-def test_firmware_raw_motion_defaults_match_commissioned_safe_profiles():
+def test_firmware_raw_motion_defaults_match_high_rate_profiles():
     source = FIRMWARE.read_text(encoding="utf-8")
-    assert "defaultStartDelayUs = 8000" in source
-    assert "defaultMinDelayUs = 3500" in source
-    assert "defaultStartDelayUs = 12000" in source
+    config = HARDWARE_CONFIG.read_text(encoding="utf-8")
+    assert "COOKBOT_RAMPS14_PERFORMANCE_START_DELAY_US 1850UL" in config
+    assert "COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US 250UL" in config
+    assert "COOKBOT_RAMPS14_SLIDER_PERFORMANCE_START_DELAY_US 3000UL" in config
     assert 'defaultSeekDelayUs = (axis == "A" || axis == "Y") ? 4000 : 8000' in source
     assert 'motionProfile = "trapezoid"' in source
     assert 'motionProfile != "trapezoid" && motionProfile != "s_curve"' in source
     assert "profileProgressQ10" in source
+    assert "uint8_t stepPin = 255" not in source
+    assert "resolveRamps14AxisPins(axis, pins)" in source
+    assert "ramps14_pin_map" in source
+    assert "#define COOKBOT_RAMPS14_AXIS_B_STEP_PIN 54" in config
+    assert "#define COOKBOT_RAMPS14_AXIS_A_STEP_PIN 60" in config
+    assert "#define COOKBOT_RAMPS14_AXIS_C_STEP_PIN 46" in config
+    assert "#define COOKBOT_RAMPS14_AXIS_E0_STEP_PIN 26" in config
+    assert "#define COOKBOT_RAMPS14_LIMIT_B_MIN_PIN 3" in config
+    assert "#define COOKBOT_RAMPS14_LIMIT_A_MIN_PIN 14" in config
+    assert "#define COOKBOT_RAMPS14_LIMIT_C_MIN_PIN 18" in config
 
 
 def test_adb_check_dry_run_reports_missing_device():
@@ -112,10 +124,10 @@ def test_ramps14_move_and_seek_dry_run_are_explicit():
         "--dry-run",
     )
     assert default_a_move.returncode == 0
-    assert '"start_delay_us": 5000' in default_a_move.stdout
-    assert '"min_delay_us": 3500' in default_a_move.stdout
-    assert '"accel_steps": 300' in default_a_move.stdout
-    assert '"decel_steps": 100' in default_a_move.stdout
+    assert '"start_delay_us": 1850' in default_a_move.stdout
+    assert '"min_delay_us": 250' in default_a_move.stdout
+    assert '"accel_steps": 50' in default_a_move.stdout
+    assert '"decel_steps": 50' in default_a_move.stdout
     assert '"step_backend": "direct"' in default_a_move.stdout
     assert '"motion_profile": "trapezoid"' in default_a_move.stdout
 
@@ -130,8 +142,8 @@ def test_ramps14_move_and_seek_dry_run_are_explicit():
         "--dry-run",
     )
     assert default_b_move.returncode == 0
-    assert '"min_delay_us": 8000' in default_b_move.stdout
-    assert '"accel_steps": 0' in default_b_move.stdout
+    assert '"min_delay_us": 250' in default_b_move.stdout
+    assert '"accel_steps": 50' in default_b_move.stdout
 
     default_a_seek = run_tool(
         "mega-ramps14-seek-limit",
@@ -175,9 +187,9 @@ def test_ramps14_move_and_seek_dry_run_are_explicit():
     )
     assert default_slider_move.returncode == 0
     assert '"pulse_us": 8' in default_slider_move.stdout
-    assert '"start_delay_us": 12000' in default_slider_move.stdout
-    assert '"min_delay_us": 12000' in default_slider_move.stdout
-    assert '"accel_steps": 0' in default_slider_move.stdout
+    assert '"start_delay_us": 3000' in default_slider_move.stdout
+    assert '"min_delay_us": 250' in default_slider_move.stdout
+    assert '"accel_steps": 100' in default_slider_move.stdout
     assert '"step_backend": "digital"' in default_slider_move.stdout
 
     s_curve_move = run_tool(

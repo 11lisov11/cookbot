@@ -29,7 +29,7 @@ npm install
 npm run dev
 ```
 
-Open `http://127.0.0.1:5173`. To open from a phone on the same LAN, explicitly set a LAN bind address for backend/dev server and keep it on the local network.
+Open `http://127.0.0.1:5173` for the product console or `http://127.0.0.1:5173/pitch/` for the local startup pitch page. To open from a phone on the same LAN, explicitly set a LAN bind address for backend/dev server and keep it on the local network.
 
 ## No-Hardware Mode
 
@@ -72,6 +72,7 @@ Detailed startup docs:
 - `docs/vendor_axis4ui_reverse_engineering.md`
 - `docs/coordinate_motion_calibration.md`
 - `docs/speed_tuning.md`
+- `docs/startup_strategy.md`
 - `docs/release_bundle.md`
 
 ## Fake Mega

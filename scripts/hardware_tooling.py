@@ -1138,37 +1138,21 @@ def _resolve_ramps14_timing(args: argparse.Namespace, purpose: str) -> dict[str,
             "accel_steps": 0,
             "decel_steps": 0,
         }
-    elif args.axis == "A":
-        # Three current-session 600-step cycles returned exactly to A_MIN at
-        # this profile. A 3000 us minimum already skipped steps.
-        defaults = {
-            "pulse_us": 3,
-            "start_delay_us": 5000,
-            "min_delay_us": 3500,
-            "accel_steps": 300,
-            "decel_steps": 100,
-        }
     elif args.axis in {"SLIDER", "E0"}:
-        # Learned on the connected CookBot slider on COM6. The E0 worm-drive
-        # axis stalled with very slow 200 ms timing and with faster ramped
-        # profiles, but moved repeatably in 600-step cycles at a flat 12 ms
-        # step interval through the digitalWrite pulse path.
         defaults = {
             "pulse_us": 8,
-            "start_delay_us": 12000,
-            "min_delay_us": 12000,
-            "accel_steps": 0,
-            "decel_steps": 0,
+            "start_delay_us": 3000,
+            "min_delay_us": 250,
+            "accel_steps": 100,
+            "decel_steps": 100,
         }
     else:
-        # B and C do not have repeatable limit behavior yet. Keep their
-        # implicit profile slow and flat until the wiring and mechanics pass.
         defaults = {
-            "pulse_us": 4,
-            "start_delay_us": 8000,
-            "min_delay_us": 8000,
-            "accel_steps": 0,
-            "decel_steps": 0,
+            "pulse_us": 3,
+            "start_delay_us": 1850,
+            "min_delay_us": 250,
+            "accel_steps": 50,
+            "decel_steps": 50,
         }
 
     return {

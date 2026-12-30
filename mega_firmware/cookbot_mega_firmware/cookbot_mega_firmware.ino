@@ -43,6 +43,7 @@ String selfTestJson();
 String firmwareStatusJson();
 String motionProfileJson();
 String inputsJson();
+String ramps14PinMapJson();
 String benchOutputsEnabledJson();
 String boolJson(bool value);
 String faultsJson();
@@ -415,50 +416,28 @@ void handleRamps14JogAxis(const String &id, const String &line) {
     return;
   }
 
-  uint8_t stepPin = 255;
-  uint8_t dirPin = 255;
-  uint8_t enablePin = 255;
-  if (axis == "B" || axis == "X") {
-    stepPin = 54;
-    dirPin = 55;
-    enablePin = 38;
-  } else if (axis == "A" || axis == "Y") {
-    stepPin = 60;
-    dirPin = 61;
-    enablePin = 56;
-  } else if (axis == "C" || axis == "Z") {
-    stepPin = 46;
-    dirPin = 48;
-    enablePin = 62;
-  } else if (axis == "SLIDER" || axis == "E0") {
-    stepPin = 26;
-    dirPin = 28;
-    enablePin = 24;
-  } else if (axis == "E1") {
-    stepPin = 36;
-    dirPin = 34;
-    enablePin = 30;
-  } else {
+  Ramps14AxisPins pins;
+  if (!resolveRamps14AxisPins(axis, pins)) {
     sendError(id, "unknown_axis");
     return;
   }
 
-  pinMode(stepPin, OUTPUT);
-  pinMode(dirPin, OUTPUT);
-  pinMode(enablePin, OUTPUT);
-  digitalWrite(stepPin, LOW);
-  digitalWrite(dirPin, direction == 0 ? LOW : HIGH);
-  digitalWrite(enablePin, LOW);
+  pinMode(pins.stepPin, OUTPUT);
+  pinMode(pins.dirPin, OUTPUT);
+  pinMode(pins.enablePin, OUTPUT);
+  digitalWrite(pins.stepPin, LOW);
+  digitalWrite(pins.dirPin, direction == 0 ? LOW : HIGH);
+  digitalWrite(pins.enablePin, LOW);
   ensureRamps14MotionFanOn();
   delay(20);
   for (long index = 0; index < steps; index++) {
-    digitalWrite(stepPin, HIGH);
+    digitalWrite(pins.stepPin, HIGH);
     delayMicroseconds((unsigned int)pulseUs);
-    digitalWrite(stepPin, LOW);
+    digitalWrite(pins.stepPin, LOW);
     delayMicroseconds((unsigned int)stepDelayUs);
   }
   refreshRamps14MotionFanCooldown();
-  digitalWrite(enablePin, HIGH);
+  digitalWrite(pins.enablePin, HIGH);
 
   sendOk(id, "\"jogged\":true,\"axis\":\"" + axis + "\",\"steps\":" + String(steps) + ",\"direction\":" + String(direction == 0 ? 0 : 1));
 #else
@@ -481,21 +460,16 @@ void handleRamps14MoveAxis(const String &id, const String &line) {
   String axis = extractJsonString(line, "axis");
   long steps = extractJsonInt(line, "steps", 0);
   long direction = extractJsonInt(line, "direction", 1);
-  long defaultPulseUs = 4;
-  long defaultStartDelayUs = 8000;
-  long defaultMinDelayUs = 8000;
-  long defaultAccelSteps = 0;
-  long defaultDecelSteps = 0;
-  if (axis == "A" || axis == "Y") {
-    defaultPulseUs = 3;
-    defaultStartDelayUs = 5000;
-    defaultMinDelayUs = 3500;
-    defaultAccelSteps = 300;
-    defaultDecelSteps = 100;
-  } else if (axis == "SLIDER" || axis == "E0") {
+  long defaultPulseUs = 3;
+  long defaultStartDelayUs = COOKBOT_RAMPS14_PERFORMANCE_START_DELAY_US;
+  long defaultMinDelayUs = COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US;
+  long defaultAccelSteps = COOKBOT_RAMPS14_PERFORMANCE_ACCEL_STEPS;
+  long defaultDecelSteps = COOKBOT_RAMPS14_PERFORMANCE_DECEL_STEPS;
+  if (axis == "SLIDER" || axis == "E0") {
     defaultPulseUs = 8;
-    defaultStartDelayUs = 12000;
-    defaultMinDelayUs = 12000;
+    defaultStartDelayUs = COOKBOT_RAMPS14_SLIDER_PERFORMANCE_START_DELAY_US;
+    defaultAccelSteps = COOKBOT_RAMPS14_SLIDER_PERFORMANCE_ACCEL_STEPS;
+    defaultDecelSteps = COOKBOT_RAMPS14_SLIDER_PERFORMANCE_DECEL_STEPS;
   }
   long pulseUs = extractJsonInt(line, "pulse_us", defaultPulseUs);
   long startDelayUs = extractJsonInt(line, "start_delay_us", defaultStartDelayUs);
@@ -713,40 +687,46 @@ void handleRamps14SetAxisEnabled(const String &id, const String &line) {
 #if COOKBOT_RAMPS14_COMMISSIONING
 bool resolveRamps14AxisPins(const String &axis, Ramps14AxisPins &pins) {
   if (axis == "B" || axis == "X") {
-    pins.stepPin = 54;
-    pins.dirPin = 55;
-    pins.enablePin = 38;
+    pins.stepPin = COOKBOT_RAMPS14_AXIS_B_STEP_PIN;
+    pins.dirPin = COOKBOT_RAMPS14_AXIS_B_DIR_PIN;
+    pins.enablePin = COOKBOT_RAMPS14_AXIS_B_ENABLE_PIN;
     return true;
   }
   if (axis == "A" || axis == "Y") {
-    pins.stepPin = 60;
-    pins.dirPin = 61;
-    pins.enablePin = 56;
+    pins.stepPin = COOKBOT_RAMPS14_AXIS_A_STEP_PIN;
+    pins.dirPin = COOKBOT_RAMPS14_AXIS_A_DIR_PIN;
+    pins.enablePin = COOKBOT_RAMPS14_AXIS_A_ENABLE_PIN;
     return true;
   }
   if (axis == "C" || axis == "Z") {
-    pins.stepPin = 46;
-    pins.dirPin = 48;
-    pins.enablePin = 62;
+    pins.stepPin = COOKBOT_RAMPS14_AXIS_C_STEP_PIN;
+    pins.dirPin = COOKBOT_RAMPS14_AXIS_C_DIR_PIN;
+    pins.enablePin = COOKBOT_RAMPS14_AXIS_C_ENABLE_PIN;
     return true;
   }
   if (axis == "SLIDER" || axis == "E0") {
-    pins.stepPin = 26;
-    pins.dirPin = 28;
-    pins.enablePin = 24;
+    pins.stepPin = COOKBOT_RAMPS14_AXIS_E0_STEP_PIN;
+    pins.dirPin = COOKBOT_RAMPS14_AXIS_E0_DIR_PIN;
+    pins.enablePin = COOKBOT_RAMPS14_AXIS_E0_ENABLE_PIN;
     return true;
   }
   if (axis == "E1") {
-    pins.stepPin = 36;
-    pins.dirPin = 34;
-    pins.enablePin = 30;
+    pins.stepPin = COOKBOT_RAMPS14_AXIS_E1_STEP_PIN;
+    pins.dirPin = COOKBOT_RAMPS14_AXIS_E1_DIR_PIN;
+    pins.enablePin = COOKBOT_RAMPS14_AXIS_E1_ENABLE_PIN;
     return true;
   }
   return false;
 }
 
 void clearRamps14AxisEnables() {
-  const uint8_t enablePins[] = {38, 56, 62, 24, 30};
+  const uint8_t enablePins[] = {
+    COOKBOT_RAMPS14_AXIS_B_ENABLE_PIN,
+    COOKBOT_RAMPS14_AXIS_A_ENABLE_PIN,
+    COOKBOT_RAMPS14_AXIS_C_ENABLE_PIN,
+    COOKBOT_RAMPS14_AXIS_E0_ENABLE_PIN,
+    COOKBOT_RAMPS14_AXIS_E1_ENABLE_PIN,
+  };
   for (uint8_t index = 0; index < sizeof(enablePins); index++) {
     pinMode(enablePins[index], OUTPUT);
     digitalWrite(enablePins[index], HIGH);
@@ -755,15 +735,15 @@ void clearRamps14AxisEnables() {
 
 bool resolveRamps14OutputPin(const String &outputId, uint8_t &pin) {
   if (outputId == "D8") {
-    pin = 8;
+    pin = COOKBOT_RAMPS14_OUTPUT_D8_PIN;
     return true;
   }
   if (outputId == "D9") {
-    pin = 9;
+    pin = COOKBOT_RAMPS14_OUTPUT_D9_PIN;
     return true;
   }
   if (outputId == "D10") {
-    pin = 10;
+    pin = COOKBOT_RAMPS14_OUTPUT_D10_PIN;
     return true;
   }
   return false;
@@ -771,17 +751,17 @@ bool resolveRamps14OutputPin(const String &outputId, uint8_t &pin) {
 
 void clearRamps14Outputs() {
   clearRamps14MotionFanCooldown();
-  pinMode(8, OUTPUT);
-  pinMode(9, OUTPUT);
-  pinMode(10, OUTPUT);
-  digitalWrite(8, LOW);
-  digitalWrite(9, LOW);
-  digitalWrite(10, LOW);
+  pinMode(COOKBOT_RAMPS14_OUTPUT_D8_PIN, OUTPUT);
+  pinMode(COOKBOT_RAMPS14_OUTPUT_D9_PIN, OUTPUT);
+  pinMode(COOKBOT_RAMPS14_OUTPUT_D10_PIN, OUTPUT);
+  digitalWrite(COOKBOT_RAMPS14_OUTPUT_D8_PIN, LOW);
+  digitalWrite(COOKBOT_RAMPS14_OUTPUT_D9_PIN, LOW);
+  digitalWrite(COOKBOT_RAMPS14_OUTPUT_D10_PIN, LOW);
 }
 
 void ensureRamps14MotionFanOn() {
-  pinMode(9, OUTPUT);
-  digitalWrite(9, HIGH);
+  pinMode(COOKBOT_RAMPS14_OUTPUT_D9_PIN, OUTPUT);
+  digitalWrite(COOKBOT_RAMPS14_OUTPUT_D9_PIN, HIGH);
   refreshRamps14MotionFanCooldown();
 }
 
@@ -802,7 +782,7 @@ void updateRamps14MotionFanCooldown() {
   if ((long)(millis() - ramps14MotionFanKeepaliveUntilMs) < 0) {
     return;
   }
-  digitalWrite(9, LOW);
+  digitalWrite(COOKBOT_RAMPS14_OUTPUT_D9_PIN, LOW);
   clearRamps14MotionFanCooldown();
 }
 
@@ -820,11 +800,11 @@ unsigned long ramps14MotionFanRemainingMs() {
 bool readRamps14LimitActive(const String &limitId) {
   int pin = -1;
   if (limitId == "B_MIN") {
-    pin = 3;
+    pin = COOKBOT_RAMPS14_LIMIT_B_MIN_PIN;
   } else if (limitId == "A_MIN") {
-    pin = 14;
+    pin = COOKBOT_RAMPS14_LIMIT_A_MIN_PIN;
   } else if (limitId == "C_MIN") {
-    pin = 18;
+    pin = COOKBOT_RAMPS14_LIMIT_C_MIN_PIN;
   } else {
     return false;
   }
@@ -970,12 +950,12 @@ String capabilitiesJson() {
 
 String hardwareConfigJson() {
   String configured = COOKBOT_HARDWARE_CONFIGURED ? "true" : "false";
-  return "{\"hardware_configured\":" + configured + ",\"bench_outputs_enabled\":" + benchOutputsEnabledJson() + ",\"ramps14_commissioning\":" + ramps14CommissioningJson() + ",\"bluetooth_uart_enabled\":" + bluetoothUartEnabledJson() + ",\"axis_count\":" + String(COOKBOT_AXIS_COUNT) + ",\"limit_switch_count\":" + String(COOKBOT_LIMIT_SWITCH_COUNT) + ",\"estop_pin\":" + String(COOKBOT_ESTOP_PIN) + ",\"gripper_pin\":" + String(COOKBOT_GRIPPER_PIN) + ",\"axis_pin_configured\":" + ramps14CommissioningJson() + ",\"microstep_config_verified\":" + boolJson(COOKBOT_MICROSTEP_CONFIG_VERIFIED) + ",\"coordinate_calibration_verified\":" + boolJson(COOKBOT_COORDINATE_CALIBRATION_VERIFIED) + ",\"note\":\"ramps14_jog_only_no_autonomous_motion\"}";
+  return "{\"hardware_configured\":" + configured + ",\"bench_outputs_enabled\":" + benchOutputsEnabledJson() + ",\"ramps14_commissioning\":" + ramps14CommissioningJson() + ",\"bluetooth_uart_enabled\":" + bluetoothUartEnabledJson() + ",\"axis_count\":" + String(COOKBOT_AXIS_COUNT) + ",\"limit_switch_count\":" + String(COOKBOT_LIMIT_SWITCH_COUNT) + ",\"estop_pin\":" + String(COOKBOT_ESTOP_PIN) + ",\"gripper_pin\":" + String(COOKBOT_GRIPPER_PIN) + ",\"axis_pin_configured\":" + ramps14CommissioningJson() + ",\"ramps14_pin_map\":" + ramps14PinMapJson() + ",\"microstep_config_verified\":" + boolJson(COOKBOT_MICROSTEP_CONFIG_VERIFIED) + ",\"coordinate_calibration_verified\":" + boolJson(COOKBOT_COORDINATE_CALIBRATION_VERIFIED) + ",\"note\":\"ramps14_jog_only_no_autonomous_motion\"}";
 }
 
 String limitSwitchesJson() {
 #if COOKBOT_RAMPS14_COMMISSIONING
-  return "{\"configured\":true,\"switches\":[{\"id\":\"B_MIN\",\"pin\":3,\"state\":\"not_read\"},{\"id\":\"A_MIN\",\"pin\":14,\"state\":\"not_read\"},{\"id\":\"C_MIN\",\"pin\":18,\"state\":\"not_read\"}]}";
+  return "{\"configured\":true,\"switches\":[{\"id\":\"B_MIN\",\"pin\":" + String(COOKBOT_RAMPS14_LIMIT_B_MIN_PIN) + ",\"state\":\"not_read\"},{\"id\":\"A_MIN\",\"pin\":" + String(COOKBOT_RAMPS14_LIMIT_A_MIN_PIN) + ",\"state\":\"not_read\"},{\"id\":\"C_MIN\",\"pin\":" + String(COOKBOT_RAMPS14_LIMIT_C_MIN_PIN) + ",\"state\":\"not_read\"}]}";
 #else
   return "{\"configured\":false,\"switches\":[]}";
 #endif
@@ -1002,10 +982,10 @@ String firmwareStatusJson() {
 String motionProfileJson() {
   String data = "{\"coordinate_mode_supported\":false,\"vendor_gcode_supported\":false,\"microstep_config_verified\":" + boolJson(COOKBOT_MICROSTEP_CONFIG_VERIFIED) + ",\"coordinate_calibration_verified\":" + boolJson(COOKBOT_COORDINATE_CALIBRATION_VERIFIED) + ",\"default_ramp_profile\":\"trapezoid\",\"supported_ramp_profiles\":[\"trapezoid\",\"s_curve\"],\"profiles\":[";
 #if COOKBOT_RAMPS14_COMMISSIONING
-  data += "{\"axis\":\"A\",\"pulse_us\":3,\"start_delay_us\":5000,\"min_delay_us\":3500,\"nominal_max_step_hz\":285.47},";
-  data += "{\"axis\":\"B\",\"pulse_us\":4,\"start_delay_us\":8000,\"min_delay_us\":8000,\"nominal_max_step_hz\":124.94},";
-  data += "{\"axis\":\"C\",\"pulse_us\":4,\"start_delay_us\":8000,\"min_delay_us\":8000,\"nominal_max_step_hz\":124.94},";
-  data += "{\"axis\":\"E\",\"pulse_us\":8,\"start_delay_us\":12000,\"min_delay_us\":12000,\"nominal_max_step_hz\":83.28}";
+  data += "{\"axis\":\"A\",\"pulse_us\":3,\"start_delay_us\":" + String(COOKBOT_RAMPS14_PERFORMANCE_START_DELAY_US) + ",\"min_delay_us\":" + String(COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US) + ",\"nominal_max_step_hz\":3952.57},";
+  data += "{\"axis\":\"B\",\"pulse_us\":3,\"start_delay_us\":" + String(COOKBOT_RAMPS14_PERFORMANCE_START_DELAY_US) + ",\"min_delay_us\":" + String(COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US) + ",\"nominal_max_step_hz\":3952.57},";
+  data += "{\"axis\":\"C\",\"pulse_us\":3,\"start_delay_us\":" + String(COOKBOT_RAMPS14_PERFORMANCE_START_DELAY_US) + ",\"min_delay_us\":" + String(COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US) + ",\"nominal_max_step_hz\":3952.57},";
+  data += "{\"axis\":\"E\",\"pulse_us\":8,\"start_delay_us\":" + String(COOKBOT_RAMPS14_SLIDER_PERFORMANCE_START_DELAY_US) + ",\"min_delay_us\":" + String(COOKBOT_RAMPS14_PERFORMANCE_MIN_DELAY_US) + ",\"nominal_max_step_hz\":3875.97}";
 #endif
   data += "]}";
   return data;
@@ -1013,12 +993,20 @@ String motionProfileJson() {
 
 String inputsJson() {
 #if COOKBOT_RAMPS14_COMMISSIONING
-  pinMode(3, INPUT_PULLUP);
-  pinMode(14, INPUT_PULLUP);
-  pinMode(18, INPUT_PULLUP);
-  return "{\"estop_pin\":" + String(COOKBOT_ESTOP_PIN) + ",\"estop_active\":" + boolJson(estopActive) + ",\"limit_switches\":[{\"id\":\"B_MIN\",\"pin\":3,\"active\":" + boolJson(digitalRead(3) == LOW) + "},{\"id\":\"A_MIN\",\"pin\":14,\"active\":" + boolJson(digitalRead(14) == LOW) + "},{\"id\":\"C_MIN\",\"pin\":18,\"active\":" + boolJson(digitalRead(18) == LOW) + "}]}";
+  pinMode(COOKBOT_RAMPS14_LIMIT_B_MIN_PIN, INPUT_PULLUP);
+  pinMode(COOKBOT_RAMPS14_LIMIT_A_MIN_PIN, INPUT_PULLUP);
+  pinMode(COOKBOT_RAMPS14_LIMIT_C_MIN_PIN, INPUT_PULLUP);
+  return "{\"estop_pin\":" + String(COOKBOT_ESTOP_PIN) + ",\"estop_active\":" + boolJson(estopActive) + ",\"limit_switches\":[{\"id\":\"B_MIN\",\"pin\":" + String(COOKBOT_RAMPS14_LIMIT_B_MIN_PIN) + ",\"active\":" + boolJson(digitalRead(COOKBOT_RAMPS14_LIMIT_B_MIN_PIN) == LOW) + "},{\"id\":\"A_MIN\",\"pin\":" + String(COOKBOT_RAMPS14_LIMIT_A_MIN_PIN) + ",\"active\":" + boolJson(digitalRead(COOKBOT_RAMPS14_LIMIT_A_MIN_PIN) == LOW) + "},{\"id\":\"C_MIN\",\"pin\":" + String(COOKBOT_RAMPS14_LIMIT_C_MIN_PIN) + ",\"active\":" + boolJson(digitalRead(COOKBOT_RAMPS14_LIMIT_C_MIN_PIN) == LOW) + "}]}";
 #else
   return "{\"estop_pin\":" + String(COOKBOT_ESTOP_PIN) + ",\"estop_active\":" + boolJson(estopActive) + ",\"limit_switches\":[]}";
+#endif
+}
+
+String ramps14PinMapJson() {
+#if COOKBOT_RAMPS14_COMMISSIONING
+  return "{\"B\":{\"ramps_channel\":\"X\",\"step_pin\":" + String(COOKBOT_RAMPS14_AXIS_B_STEP_PIN) + ",\"dir_pin\":" + String(COOKBOT_RAMPS14_AXIS_B_DIR_PIN) + ",\"enable_pin\":" + String(COOKBOT_RAMPS14_AXIS_B_ENABLE_PIN) + ",\"min_limit_pin\":" + String(COOKBOT_RAMPS14_LIMIT_B_MIN_PIN) + "},\"A\":{\"ramps_channel\":\"Y\",\"step_pin\":" + String(COOKBOT_RAMPS14_AXIS_A_STEP_PIN) + ",\"dir_pin\":" + String(COOKBOT_RAMPS14_AXIS_A_DIR_PIN) + ",\"enable_pin\":" + String(COOKBOT_RAMPS14_AXIS_A_ENABLE_PIN) + ",\"min_limit_pin\":" + String(COOKBOT_RAMPS14_LIMIT_A_MIN_PIN) + "},\"C\":{\"ramps_channel\":\"Z\",\"step_pin\":" + String(COOKBOT_RAMPS14_AXIS_C_STEP_PIN) + ",\"dir_pin\":" + String(COOKBOT_RAMPS14_AXIS_C_DIR_PIN) + ",\"enable_pin\":" + String(COOKBOT_RAMPS14_AXIS_C_ENABLE_PIN) + ",\"min_limit_pin\":" + String(COOKBOT_RAMPS14_LIMIT_C_MIN_PIN) + "},\"SLIDER\":{\"ramps_channel\":\"E0\",\"step_pin\":" + String(COOKBOT_RAMPS14_AXIS_E0_STEP_PIN) + ",\"dir_pin\":" + String(COOKBOT_RAMPS14_AXIS_E0_DIR_PIN) + ",\"enable_pin\":" + String(COOKBOT_RAMPS14_AXIS_E0_ENABLE_PIN) + ",\"min_limit_pin\":null}}";
+#else
+  return "{}";
 #endif
 }
 

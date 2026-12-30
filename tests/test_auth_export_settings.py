@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from unoq_backend.app import create_app
+from unoq_backend.app import _requires_api_token, create_app
 from unoq_backend.config import Settings
 
 
@@ -42,3 +42,7 @@ def test_optional_api_token_protects_dynamic_api(tmp_path: Path):
     stream = client.get("/camera/stream?frames=1&cookbot_token=secret")
     assert stream.status_code == 200
     assert b"CookBot mock camera" in stream.content
+
+    assert _requires_api_token("/pitch/") is False
+    assert _requires_api_token("/cookbot-kitchen-hero.png") is False
+    assert _requires_api_token("/pitch-admin") is True

@@ -12,7 +12,11 @@ items:
   - id: driver_types
     label: Motor/servo driver types identified
     verified: false
-    evidence: "User reported red A4988 stepstick-style drivers on the RAMPS controller. Keep unverified until the exact module Rsense marking, Vref/current limit, microstepping jumpers, cooling, and enable polarity are documented."
+    evidence: "User reported red A4988 stepstick-style drivers on the RAMPS controller and confirmed three fitted MS1/MS2/MS3 caps on each active driver, giving 1/16 microstepping. Exact Rsense marking, Vref/current limit, cooling, and enable polarity remain unverified."
+  - id: microstep_jumper_state
+    label: A4988 microstep jumper state verified
+    verified: true
+    evidence: "User visually confirmed MS1, MS2, and MS3 caps fitted below the active X/B, Y/A, Z/C, and E0/slider A4988 drivers; A4988 mode is 1/16 microstep."
   - id: limit_polarity
     label: Limit switch polarity verified
     verified: false

@@ -1,5 +1,11 @@
-const CACHE_NAME = "cookbot-pwa-v1";
-const APP_SHELL = ["/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "cookbot-pwa-v2";
+const APP_SHELL = [
+  "/",
+  "/pitch/",
+  "/cookbot-kitchen-hero.png",
+  "/manifest.webmanifest",
+  "/icon.svg"
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
